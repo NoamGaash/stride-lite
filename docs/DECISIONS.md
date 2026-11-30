@@ -84,6 +84,7 @@ None of the following was requested. Each is a judgement call, and each could be
 | **`api_domain` optional and off by default**, with the CloudFront name as the frontend's address | A name in `hasadna.org.il` needs a record in a Cloudflare zone this repository does not own, so it cannot be a precondition for deploying; the frontend's CSP allows `*.cloudfront.net` | — |
 | **A deploy names its commit**: the one whose image CI has just published | main may already be at a commit whose image does not exist yet, and nothing retries a failed deploy | — |
 | **The SIRI requester's timer is enabled only once the key is in `node.env`** | Without the Ministry's key every run would be skipped, four times a minute | — |
+| **In Hasadna's cluster, the schema and the ingest jobs share one `Recreate` pod**: `scripts/apply-all.sh` as its init container, `scripts/schedule.sh` as its container | Separate CronJobs cannot share a `flock`, and two writers mint the same ids; one pod keeps the AWS node's locking as it is | A lock inside ClickHouse that CronJobs could share |
 | **A deploy removes the node's units that the repository no longer has** | A unit deleted from `deploy/aws/node` would otherwise keep running on the node | — |
 
 ## What the agent actually did

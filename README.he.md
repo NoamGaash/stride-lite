@@ -118,7 +118,7 @@ api/              שירות TypeScript והבדיקות שלו
 db/               schema.sql (16 הטבלאות), views.sql, projections.sql, migrations/
 ingest/           siri.sql (ingest), enrich.sql (שרשרת 6 צעדים), gtfs-link.sql (SIRI → GTFS),
                   duration-history.sql (משכים היסטוריים), catchup.sh, gtfs.sh, backfill.sh
-scripts/          כלים שרצים בכל מקום: apply-schema.sh, migrate.sh, first-load.sh,
+scripts/          כלים שרצים בכל מקום: apply-all.sh, schedule.sh, migrate.sh, first-load.sh,
                   backup.sh, gtfs-archive.sh, naim-rt-request.sh, check-production.sh, ...
 tests/            בדיקות של כל אלה
 deploy/aws/       השרת ב-AWS: Terraform, יחידות systemd, cron, bootstrap, deploy.sh והבדיקות שלו

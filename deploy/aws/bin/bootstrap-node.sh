@@ -95,14 +95,12 @@ set -x
 ./deploy/aws/bin/install-node-config.sh
 systemctl start clickhouse
 
-for _ in $(seq 1 60); do clickhouse client --query 'SELECT 1' >/dev/null 2>&1 && break; sleep 2; done
-# Tables, migrations and views. The ingest and enrichment chains are
-# deliberately NOT installed here: scripts/first-load.sh installs them after it
-# has loaded the history, because the dump carries its own ids and the chain
-# mints ids as max(id) + row_number(). Both writing at once hands one id to two
-# different readings, which is the failure that cost this project twenty-nine
-# days of data. The projections wait for the first deploy after the load.
-PROJECTIONS=0 CH_CLIENT="clickhouse client" CH_DB=stride ./scripts/apply-schema.sh
+# Tables, migrations and views. On an empty database apply-all.sh leaves the
+# ingest chain to scripts/first-load.sh, which installs it once the history is
+# in: the dump carries its own ids and the chain mints ids as max(id) +
+# row_number(), and both writing at once hands one id to two different
+# readings. The projections wait for the first deploy after the load.
+CH_CLIENT="clickhouse client" CH_DB=stride ./scripts/apply-all.sh
 
 systemctl start stride-api
 

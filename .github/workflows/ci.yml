@@ -160,6 +160,17 @@ jobs:
             exit 1
           }
 
+      - name: apply-all installs the ingest chain only where the first load already has
+        env:
+          CH_CLIENT: ./clickhouse client
+        run: |
+          CH_DB=fresh ./scripts/apply-all.sh
+          n=$(./clickhouse client --query "SELECT count() FROM system.view_refreshes WHERE database='fresh' AND (startsWith(view, 'enrich_') OR startsWith(view, 'siri_'))")
+          test "$n" = 0 || { echo "installed $n ingest views on an empty database"; exit 1; }
+          CH_DB=stride ./scripts/apply-all.sh
+          n=$(./clickhouse client --query "SELECT count() FROM system.view_refreshes WHERE database='stride'")
+          test "$n" = 17 || { echo "got $n refreshable views after apply-all, want 17"; exit 1; }
+
       - name: Apply the GTFS staging schema
         run: ./clickhouse client --database stride --multiquery < ingest/gtfs-staging.sql
 
@@ -399,6 +410,9 @@ jobs:
       - name: The API's image is named for the unit, on a host with no /etc/stride-lite yet
         working-directory: .
         run: deploy/aws/tests/pull-image.sh
+      - name: The jobs run on their schedule, and the first load before the first catch-up
+        working-directory: .
+        run: tests/schedule.sh
       - name: A deploy waits for the ClickHouse it restarted before querying it
         working-directory: .
         run: tests/wait-for-clickhouse.sh

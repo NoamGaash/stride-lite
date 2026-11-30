@@ -82,6 +82,7 @@
 | **`api_domain` אופציונלי וכבוי כברירת מחדל**, עם שם ה-CloudFront ככתובת של הפרונטאנד | שם ב-`hasadna.org.il` דורש רשומה באזור Cloudflare שהריפו הזה אינו מחזיק, ולכן הוא אינו יכול להיות תנאי לפריסה; ה-CSP של הפרונטאנד מתיר `*.cloudfront.net` | — |
 | **deploy נותן שם ל-commit שלו**: זה שה-image שלו התפרסם הרגע ב-CI | ייתכן ש-main כבר ב-commit שה-image שלו עוד לא קיים, ואף אחד לא מנסה שוב deploy שנכשל | — |
 | **הטיימר של ה-requester של SIRI מופעל רק כשהמפתח ב-`node.env`** | בלי המפתח של משרד התחבורה כל ריצה הייתה מדלגת, ארבע פעמים בדקה | — |
+| **ב-cluster של הסדנה, הסכמה וה-jobs של ה-ingest חולקים pod אחד עם `Recreate`**: `scripts/apply-all.sh` כ-init container, ו-`scripts/schedule.sh` כ-container | CronJobs נפרדים לא יכולים לחלוק `flock`, ושני כותבים מנפיקים אותם מזהים; pod אחד שומר את מנגנון הנעילה של השרת ב-AWS כמו שהוא | מנעול בתוך ClickHouse ש-CronJobs יוכלו לחלוק |
 | **deploy מסיר מהשרת units שכבר אינם בריפו** | אחרת unit שנמחק מ-`deploy/aws/node` ממשיך לרוץ על השרת | — |
 
 ## מה הסוכן באמת עשה
