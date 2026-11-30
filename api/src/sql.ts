@@ -135,9 +135,9 @@ export class UnknownOrderField extends Error {
   }
 }
 
-export class TzRequired extends Error {
-  constructor() {
-    super('(builtins.TypeError) tzinfo is required')
+export class TzRequired extends BadRequest {
+  constructor(param: string) {
+    super(`${param}: a timezone offset is required, e.g. 2026-05-20T08:00:00+03:00 or 2026-05-20T05:00:00Z`)
   }
 }
 
@@ -162,9 +162,9 @@ function filterSql(f: FilterDef, raw: string, params: Params): string | null {
     case 'equals':
       return `${f.column} = ${f.text ? params.bind(raw, 'String') : num(raw)}`
     case 'datetime_from':
-      return `${f.column} >= ${params.bind(parseInstant(raw, 'up'), 'DateTime')}`
+      return `${f.column} >= ${params.bind(parseInstant(raw, 'up', f.param), 'DateTime')}`
     case 'datetime_to':
-      return `${f.column} <= ${params.bind(parseInstant(raw, 'down'), 'DateTime')}`
+      return `${f.column} <= ${params.bind(parseInstant(raw, 'down', f.param), 'DateTime')}`
     case 'date_from':
       return `${f.column} >= ${params.bind(parseCivilDate(raw), 'Date')}`
     case 'date_to':
@@ -203,11 +203,11 @@ const INSTANT =
  * than casting the literal keeps it a plain `DateTime`, so the primary index
  * still prunes on it.
  */
-function parseInstant(raw: string, round: 'up' | 'down'): string {
+function parseInstant(raw: string, round: 'up' | 'down', param: string): string {
   const m = INSTANT.exec(raw)
   if (!m) throw new BadRequest(`unparseable date/time: ${raw}`)
   const [, y, mo, d, hh, mm, ss, frac, offset] = m
-  if (!offset) throw new TzRequired()
+  if (!offset) throw new TzRequired(param)
 
   let offsetMinutes = 0
   if (offset !== 'Z') {
@@ -218,7 +218,7 @@ function parseInstant(raw: string, round: 'up' | 'down'): string {
 
   const utc = new Date(
     Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(hh), Number(mm), Number(ss ?? 0)) -
-      offsetMinutes * 60_000,
+    offsetMinutes * 60_000,
   )
   if (round === 'up' && frac !== undefined && Number(frac) !== 0) {
     utc.setUTCSeconds(utc.getUTCSeconds() + 1)
@@ -362,7 +362,7 @@ export function requireBoundedArrivalWindow(params: URLSearchParams): void {
   if (!from || !to) {
     throw new BadInput('arrival_time_from and arrival_time_to are required')
   }
-  const span = Date.parse(`${parseInstant(to, 'down')}Z`) - Date.parse(`${parseInstant(from, 'up')}Z`)
+  const span = Date.parse(`${parseInstant(to, 'down', 'arrival_time_to')}Z`) - Date.parse(`${parseInstant(from, 'up', 'arrival_time_from')}Z`)
   if (Math.floor(span / 86_400_000) > 30) {
     throw new BadInput('Time range is longer than 30 days')
   }

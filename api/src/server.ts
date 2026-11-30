@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { gzip } from 'node:zlib'
 import { promisify } from 'node:util'
 import { query, scalar, ClickHouseError, failureDetail, Params, requestSignal } from './ch'
-import { buildQuery, BadRequest, BadInput, TzRequired, UnknownOrderField } from './sql'
+import { buildQuery, BadRequest, BadInput, UnknownOrderField } from './sql'
 import { endpoints, getEndpoints } from './registry'
 import { rawEndpoints, wrap, type RawEndpointDef } from './raw'
 import { coverageSql, statusSql } from './status'
@@ -288,8 +288,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<unknow
     if (err instanceof BadInput) return await send(400, { detail: err.message })
     if (err instanceof UnknownSource) return await send(422, { detail: err.message })
     if (err instanceof BadRequest) return await send(422, { detail: err.message })
-    if (err instanceof TzRequired || err instanceof UnknownOrderField)
-      return await send(500, { message: err.message })
+    if (err instanceof UnknownOrderField) return await send(500, { message: err.message })
     if (err instanceof ClickHouseError) {
       console.error('clickhouse error for sql:\n', err.sql, '\n', err.message)
       return await send(500, { detail: failureDetail(err) })
