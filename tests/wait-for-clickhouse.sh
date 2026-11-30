@@ -17,9 +17,13 @@ run 10 || fail "gave up on a server that answered on the fourth try"
 rm "$DIR/n"
 run 2 && fail "reported ready a server that never answered"
 
-# The deploy waits after the restart and before the first query.
-awk '/^ *(RESTART_CHANGED=1 )?\.\/(scripts|deploy\/aws\/bin)\/install-node-config.sh/ {i=NR} /^ *\.\/scripts\/wait-for-clickhouse.sh/ {w=NR} /^ *\.\/scripts\/apply-schema.sh/ && !a {a=NR}
-     END { exit !(i && w && a && i < w && w < a) }' deploy/aws/bin/deploy.sh \
-  || fail "deploy/aws/bin/deploy.sh applies the schema without waiting for the ClickHouse it may just have restarted"
+# The deploy applies the schema after the restart, and apply-all.sh waits before
+# its first query.
+awk '/^ *(RESTART_CHANGED=1 )?\.\/deploy\/aws\/bin\/install-node-config.sh/ {i=NR} /^ *\.\/scripts\/apply-all.sh/ {a=NR}
+     END { exit !(i && a && i < a) }' deploy/aws/bin/deploy.sh \
+  || fail "deploy/aws/bin/deploy.sh applies the schema before installing the config that may restart ClickHouse"
+awk '/^\.\/scripts\/wait-for-clickhouse.sh/ && !w {w=NR} /\$CH_CLIENT|apply-schema.sh/ && !q {q=NR}
+     END { exit !(w && q && w < q) }' scripts/apply-all.sh \
+  || fail "scripts/apply-all.sh queries ClickHouse before waiting for it"
 
 echo "wait-for-clickhouse: ok"

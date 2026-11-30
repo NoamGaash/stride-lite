@@ -11,6 +11,16 @@ of its own, where its maintainers review every change:
 The image is built from this repository by CI. Copies of those files are deliberately not kept
 here, because they would drift from what Hasadna actually runs.
 
+## What runs where
+
+| | Runs | Why so |
+|---|---|---|
+| `stride-lite-api` Deployment | the image's default command, the API | stateless, so it can be replaced at any time |
+| `stride-lite-jobs` Deployment, `Recreate` | init container `scripts/apply-all.sh`, then `scripts/schedule.sh` | one writer at a time: the chain mints ids as `max(id) + row_number()`, and two writers at once hand one id to two rows. The migrations finish before the jobs start, the jobs share one pod's `flock` locks, and a new version's pod starts only after the old one stopped |
+
+`scripts/schedule.sh` runs the first load once (resumable, its state in `FIRST_LOAD_STATE`, which
+has to outlive the pod), a catch-up hourly and GTFS daily.
+
 ## What the image reads
 
 | Variable | For |
@@ -20,3 +30,4 @@ here, because they would drift from what Hasadna actually runs.
 | `BACKUP_URL` | `scripts/first-load.sh` restores from it into an empty database |
 | `ARCHIVE_BUCKET` | `scripts/gtfs-archive.sh`, `scripts/naim-rt-request.sh` |
 | `API_URL` | `scripts/check-production.sh` |
+| `FIRST_LOAD_STATE`, `LOCK_DIR` | `scripts/first-load.sh`'s resumable state, and where `scripts/schedule.sh` keeps its locks |

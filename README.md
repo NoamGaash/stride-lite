@@ -110,7 +110,7 @@ api/              TypeScript service and its tests
 db/               schema.sql (the 16 tables), views.sql, projections.sql, migrations/
 ingest/           siri.sql (ingest), enrich.sql (6-step chain), gtfs-link.sql (SIRI → GTFS),
                   duration-history.sql (past durations), catchup.sh, gtfs.sh, backfill.sh
-scripts/          tools that run anywhere: apply-schema.sh, migrate.sh, first-load.sh,
+scripts/          tools that run anywhere: apply-all.sh, schedule.sh, migrate.sh, first-load.sh,
                   backup.sh, gtfs-archive.sh, naim-rt-request.sh, check-production.sh, ...
 tests/            tests of the above
 deploy/aws/       the AWS node: Terraform, systemd units, cron, bootstrap, deploy.sh, its tests
