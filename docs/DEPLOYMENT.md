@@ -42,7 +42,7 @@ on the `t4g.medium` showed 0.75 GB of memory in use on average, 0.80 GB at the 9
 and 1.33 GB at most, with a load average of 0.61 on its two cores.
 
 **The backup line buys one thing: a fresh instance that fills itself in an hour
-instead of days, without reading a non-profit's bucket.** 7% of the bill. `-var
+instead of days, without reading a non-profit's bucket.** 9% of the bill. `-var
 backup_bucket_enabled=false` removes it, and then every fresh instance rebuilds from public
 data — reproducible, still correct, and the expense is no longer ours. See §"Day one".
 
@@ -50,16 +50,16 @@ data — reproducible, still correct, and the expense is no longer ours. See §"
 
 | | Share |
 | --- | --- |
-| Compute | **55%** |
-| Disk | 34% |
-| The restorable copy in S3 | 7% |
-| IPv4 address | 4% |
-| Everything else — ingest requests, CDN, egress | **under 0.3%** |
+| Disk | **46%** |
+| Compute | 38% |
+| The restorable copy in S3 | 9% |
+| IPv4 address | 6% |
+| Everything else — ingest requests, CDN, egress | **under 0.5%** |
 
 Two consequences, and both run against instinct.
 
-**The data pipeline is free.** Ingest, enrichment, scheduling and the CDN together are a
-third of one percent of the bill. There is nothing to optimise there, and no case for choosing
+**The data pipeline is free.** Ingest, enrichment, scheduling and the CDN together are
+under half a percent of the bill. There is nothing to optimise there, and no case for choosing
 a cheaper engine or a thriftier query. That also means same-region reads of the archive, which
 would be the reason for picking eu-west-1, are worth almost nothing: measured, the archive is
 7.4 MiB per hour of SIRI (October 2026), about 11 GB a month with GTFS, which is about $1 even
