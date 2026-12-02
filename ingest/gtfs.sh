@@ -15,13 +15,17 @@
 # asked about with HEAD, which downloads nothing, and skipped; any other failure
 # stops the run, so a gap is retried on the next run rather than left behind.
 #
-# MAX_DAYS bounds one run, because each day is a 149 MB download from Hasadna's
+# MAX_DAYS bounds one run, because each day is a 149 MB read from Hasadna's
 # bucket and minutes of CPU: a long gap heals over a few daily runs, or in one
 # with MAX_DAYS raised by hand.
 #
-# The archive is public and in the same region as everything else, so this
-# needs no credentials. One day is a 149 MB zip holding a 596 MB stop_times.txt;
-# both are removed when the load finishes.
+# The archive is public, so this needs no credentials. ClickHouse reads each
+# file straight out of the day's zip in S3 (`zip :: file`), so nothing is
+# written to local disk and a failed load leaves nothing behind.
+#
+# Each file passes through ingest/gtfs-stitch.awk on its way in: some days'
+# feeds break a field across lines (stops.txt on 2026-11-28 and -29), and
+# a broken row is joined back rather than refused, so the day still loads.
 set -euo pipefail
 self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 cd "$(dirname "$0")/.."
@@ -29,36 +33,29 @@ cd "$(dirname "$0")/.."
 CH_DB=${CH_DB:-stride}
 CH=${CH_CLIENT:-clickhouse client}
 MAX_DAYS=${MAX_DAYS:-40}
-ARCHIVE=https://openbus-stride-public.s3.eu-west-1.amazonaws.com/gtfs_archive
+ARCHIVE=${GTFS_ARCHIVE:-https://openbus-stride-public.s3.eu-west-1.amazonaws.com/gtfs_archive}
 
 load_day() {
   local year=$1 month=$2 day=$3
   local date_iso="$year-$month-$day"
-  local workdir
-  workdir=$(mktemp -d)
-  trap 'rm -rf "$workdir"' RETURN
+  local zip="$ARCHIVE/$year/$month/$day/israel-public-transportation.zip"
 
-  echo "== downloading $date_iso"
-  curl -sS --fail -o "$workdir/feed.zip" \
-    "$ARCHIVE/$year/$month/$day/israel-public-transportation.zip"
-
-  echo "== extracting"
-  # Only the six the loader reads; shapes.txt alone is another 228 MB.
-  unzip -o -q "$workdir/feed.zip" \
-    agency.txt calendar.txt routes.txt stops.txt trips.txt stop_times.txt -d "$workdir"
+  # Read before anything is staged, so an unreadable day truncates nothing.
+  echo "== reading $date_iso"
+  $CH --query "SELECT count() FROM s3('$zip :: agency.txt', NOSIGN, 'LineAsString')" </dev/null > /dev/null
 
   echo "== staging"
   $CH --database "$CH_DB" --multiquery < ingest/gtfs-staging.sql
   for t in agency calendar routes stops trips stop_times; do
-    $CH --database "$CH_DB" --query "TRUNCATE TABLE gtfs_raw_$t"
-    # The feed's headers carry a UTF-8 BOM, so the column names are taken from
-    # the table rather than from the file, and the header row is skipped.
-    $CH --database "$CH_DB" \
-        --query "INSERT INTO gtfs_raw_$t FORMAT CSV" \
-        --input_format_csv_skip_first_lines=1 \
-        --input_format_allow_errors_num=0 \
-        < "$workdir/$t.txt"
-    printf '   %-12s %s rows\n' "$t" "$($CH --database "$CH_DB" --query "SELECT count() FROM gtfs_raw_$t")"
+    $CH --database "$CH_DB" --query "TRUNCATE TABLE gtfs_raw_$t" </dev/null
+    # Lines as they are, the header included: the stitcher counts its columns
+    # and drops it, and the table supplies the names.
+    $CH --query "SELECT line FROM s3('$zip :: $t.txt', NOSIGN, 'LineAsString') FORMAT TSVRaw" </dev/null \
+      | awk -v file="$t.txt" -f ingest/gtfs-stitch.awk \
+      | $CH --database "$CH_DB" \
+          --query "INSERT INTO gtfs_raw_$t FORMAT CSV" \
+          --input_format_allow_errors_num=0
+    printf '   %-12s %s rows\n' "$t" "$($CH --database "$CH_DB" --query "SELECT count() FROM gtfs_raw_$t" </dev/null)"
   done
 
   echo "== deriving"
