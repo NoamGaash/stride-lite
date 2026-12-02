@@ -88,10 +88,14 @@ jobs:
         env:
           CH_CLIENT: ./clickhouse client
         run: tests/load-from-dump.sh
-      - name: GTFS loads whichever recent days are missing, today included
+      - name: GTFS loads whichever recent days are missing, today included, and a failed load leaves no files
         env:
           CH_CLIENT: ./clickhouse client
         run: tests/gtfs-days.sh
+      - name: A GTFS row the feed breaks across lines is joined back and parses
+        env:
+          CH_LOCAL: ./clickhouse local
+        run: tests/gtfs-stitch.sh
       - name: s3:// URLs resolve in their own bucket's region
         run: tests/bucket-region.sh
       - name: Back up and restore, signed with a static key

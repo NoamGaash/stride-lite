@@ -58,8 +58,8 @@ $CH --database "$CH_DB" --multiquery < ingest/health.sql
 echo "refreshable views created; they schedule themselves from here"
 
 say "GTFS, yesterday's feed"
-# The one piece that needs something outside the database: ClickHouse cannot
-# read a multi-file zip, so the feed has to be fetched and unpacked by a shell.
+# The one piece that needs something outside the database: the Ministry's feed
+# sometimes breaks a row across lines, so a shell joins it back on the way in.
 # A line in cron keeps it current:
 #
 #   17 4 * * *  cd /path/to/stride-lite && CH_DB=stride ./ingest/gtfs.sh

@@ -58,6 +58,7 @@ results as production.
 | **A deploy reaches AWS only through the deploy workflow, after approval**; nothing on the node polls for commits (2026-11-25) | A timer that deploys a merge before anyone approved it |
 | **No dead code and nothing that runs without a purpose. The documentation describes the current state; decisions live here, not in the README** (2026-11-25) | History notes in the docs, and a job that runs only to skip |
 | **AI agents must identify themselves** when acting in the project (the repo's own rule) | — |
+| **GTFS loads well even on a day the Ministry's feed is broken**, read by streaming rather than through local files (2026-12-02) | A day that stops every later day behind it, and temporary files that outlive a failed run |
 
 ## What the agent interpreted, chose, or assumed
 
@@ -87,6 +88,7 @@ None of the following was requested. Each is a judgement call, and each could be
 | **The SIRI requester's timer is enabled only once the key is in `node.env`** | Without the Ministry's key every run would be skipped, four times a minute | — |
 | **In Hasadna's cluster, the schema and the ingest jobs share one `Recreate` pod**: `scripts/apply-all.sh` as its init container, `scripts/schedule.sh` as its container | Separate CronJobs cannot share a `flock`, and two writers mint the same ids; one pod keeps the AWS node's locking as it is | A lock inside ClickHouse that CronJobs could share |
 | **A deploy removes the node's units that the repository no longer has** | A unit deleted from `deploy/aws/node` would otherwise keep running on the node | — |
+| **A GTFS row broken across lines is joined back, not skipped** (`ingest/gtfs-stitch.awk`) | Skipping would drop the stop and every ride stop at it; joining keeps its code, coordinates and city, and production has the same coordinates for it. The joined name is the three fragments end to end | A rule for the name that matches production's, which is not known |
 
 ## What the agent actually did
 
@@ -139,3 +141,8 @@ Measured, in a session, and reproducible by [docs/LOCAL-DB.md](LOCAL-DB.md):
 - Measured the inputs of an AWS Open Data application on 2026-11-21: Hasadna's SIRI archive
   is 289 GB in 2.79 million files from April 2021, its GTFS archive 272 GB in 6,820 files from
   January 2022.
+- Found GTFS stuck at 2026-11-27 on the AWS node on 2026-11-30: `stops.txt` in the Ministry's
+  feed for 2026-11-28 and 2026-11-29 has 6 lines that break a row (2 stops), 2026-11-30 has none,
+  and each failed run left its download in `/tmp`. Loaded 2026-11-28 with the streaming loader
+  on a workstation on 2026-12-02 in 41 s: 3,068 routes, as production has for that day; stop
+  6158 at 31.79913, 35.231968, as production has it.

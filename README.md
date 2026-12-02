@@ -126,9 +126,10 @@ own values runs end to end, and retiring an environment is deleting its director
 
 ## Honest caveats
 
-- **GTFS needs cron, SIRI does not.** ClickHouse reads S3 by itself but cannot read a
-  multi-file zip, so the GTFS feed is fetched by a shell script once a day. It is the only
-  scheduled job outside the database.
+- **GTFS needs cron, SIRI does not.** ClickHouse reads each GTFS file straight out of the day's
+  zip in S3, but rows the Ministry's feed breaks across lines have to be joined back before
+  they parse, so a shell script loads the feed once a day. It is the only scheduled job
+  outside the database.
 - **61 rows in a measured minute still differ** from production in
   `siri_ride__scheduled_start_time`, for one vehicle with a sentinel journey ref, and the
   cause is not understood.

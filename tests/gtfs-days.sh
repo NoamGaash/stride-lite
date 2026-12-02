@@ -1,40 +1,42 @@
 #!/usr/bin/env bash
 # Which days ingest/gtfs.sh fetches when run with no arguments, against a
-# ClickHouse seeded with SIRI and GTFS days and a curl that records what it is
-# asked for, so nothing is downloaded from the archive.
+# ClickHouse seeded with SIRI and GTFS days, a curl that answers whether the
+# archive has a day, and an archive that answers every read with 404, so nothing
+# is downloaded.
 #
 #   CH_CLIENT="clickhouse client" tests/gtfs-days.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 CH=${CH_CLIENT:-clickhouse client}
 DB=gtfs_days_test
-BIN=$(mktemp -d); trap 'rm -rf "$BIN"; $CH --query "DROP DATABASE IF EXISTS $DB" </dev/null' EXIT
+BIN=$(mktemp -d); trap 'kill $archive; rm -rf "$BIN"; $CH --query "DROP DATABASE IF EXISTS $DB" </dev/null' EXIT
+
+mkdir "$BIN/archive"
+PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$BIN/archive" > /dev/null 2>&1 & archive=$!
 
 day() { date -u -d "$1" +%Y/%m/%d; }
 NOT_ARCHIVED=$(day '1 day ago')
 
 # HEAD (-I) answers whether the archive has a day: every day but NOT_ARCHIVED.
-# A download (GET) is recorded and fails.
 cat > "$BIN/curl" <<STUB
 #!/bin/sh
 url=""; head=0
-for a; do case "\$a" in --head|-[!-]*I*) head=1 ;; https://*) url=\$a ;; esac; done
+for a; do case "\$a" in --head|-[!-]*I*) head=1 ;; http*://*) url=\$a ;; esac; done
 day=\$(echo "\$url" | sed -E 's#.*/gtfs_archive/([0-9/]+)/.*#\1#')
-if [ \$head = 1 ]; then
-  echo "\$day" >> "$BIN/heads"
-  [ "\$day" = "$NOT_ARCHIVED" ] && exit 22
-  exit 0
-fi
-echo "\$day" >> "$BIN/gets"
-exit 22
+[ \$head = 1 ] || exit 2
+echo "\$day" >> "$BIN/heads"
+[ "\$day" = "$NOT_ARCHIVED" ] && exit 22
+exit 0
 STUB
 chmod +x "$BIN/curl"
 
 # Seeds SIRI on the given days and GTFS on the given days, runs the script, and
-# sets $gets (days downloaded, in order) and $rc.
+# sets $gets (days it tried to read, in order) and $rc. Nothing may be left
+# in TMPDIR, whatever failed.
 run() {
   local siri=$1 gtfs=$2 d values=""
-  rm -f "$BIN/gets" "$BIN/heads"; touch "$BIN/gets" "$BIN/heads"
+  rm -rf "$BIN/heads" "$BIN/tmp"; touch "$BIN/heads"; mkdir "$BIN/tmp"
   IFS=, read -ra siri_days <<<"$siri"
   for d in "${siri_days[@]}"; do values+="('$(day "$d")/08/00'),"; done
   local gtfs_values=""
@@ -48,8 +50,11 @@ run() {
     ${values:+INSERT INTO $DB.siri_snapshot_seen VALUES ${values%,};}
     ${gtfs_values:+INSERT INTO $DB.gtfs_route VALUES ${gtfs_values%,};}" </dev/null
   rc=0
-  PATH="$BIN:$PATH" CH_DB=$DB CH_CLIENT="$CH" ./ingest/gtfs.sh > "$BIN/out" 2>&1 || rc=$?
-  gets=$(tr '\n' ' ' < "$BIN/gets")
+  PATH="$BIN:$PATH" TMPDIR="$BIN/tmp" GTFS_ARCHIVE=http://127.0.0.1:$PORT/gtfs_archive \
+    CH_DB=$DB CH_CLIENT="$CH" ./ingest/gtfs.sh > "$BIN/out" 2>&1 || rc=$?
+  gets=$(sed -nE 's#^== (reading|downloading) ([0-9]{4})-([0-9]{2})-([0-9]{2})$#\2/\3/\4#p' "$BIN/out" | tr '\n' ' ')
+  left=$(find "$BIN/tmp" -mindepth 1 | head -3)
+  [ -z "$left" ] || { echo "FAIL: a failed load left $left behind" >&2; exit 1; }
 }
 
 # A hole behind the newest GTFS day is the case that matters: the first load
