@@ -418,6 +418,27 @@ fix, and it belongs to whoever owns the definition.
 
 ---
 
+## 16. A date-time without a timezone is a server error
+
+Measured against production on 2026-12-13:
+
+```
+$ curl '.../siri_vehicle_locations/list?recorded_at_time_from=2026-12-01T08:00:00&limit=1'
+HTTP 500
+  File ".../open_bus_stride_db/model/base.py", line 27, in process_bind_param
+    raise TypeError("tzinfo is required")
+```
+
+`2026-12-01T08:00:00` is ambiguous, since Israel is UTC+2 or +3, so refusing it is right. A 500
+says the server failed, though: a client reads it as "try again later", and monitoring counts it
+as an outage. The traceback also names a file inside the server's image.
+
+This implementation answers 422 and names the parameter: `recorded_at_time_from: a timezone
+offset is required, e.g. 2026-05-20T08:00:00+03:00 or 2026-05-20T05:00:00Z`. A value with an
+offset, and a bare date, behave as production.
+
+---
+
 ## Reporting these
 
 These are observations from outside, and some may have a reason we cannot see

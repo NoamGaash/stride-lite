@@ -218,7 +218,7 @@ function parseInstant(raw: string, round: 'up' | 'down', param: string): string 
 
   const utc = new Date(
     Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(hh), Number(mm), Number(ss ?? 0)) -
-    offsetMinutes * 60_000,
+      offsetMinutes * 60_000,
   )
   if (round === 'up' && frac !== undefined && Number(frac) !== 0) {
     utc.setUTCSeconds(utc.getUTCSeconds() + 1)
