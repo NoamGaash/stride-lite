@@ -89,6 +89,7 @@ None of the following was requested. Each is a judgement call, and each could be
 | **In Hasadna's cluster, the schema and the ingest jobs share one `Recreate` pod**: `scripts/apply-all.sh` as its init container, `scripts/schedule.sh` as its container | Separate CronJobs cannot share a `flock`, and two writers mint the same ids; one pod keeps the AWS node's locking as it is | A lock inside ClickHouse that CronJobs could share |
 | **A deploy removes the node's units that the repository no longer has** | A unit deleted from `deploy/aws/node` would otherwise keep running on the node | — |
 | **A GTFS row broken across lines is joined back, not skipped** (`ingest/gtfs-stitch.awk`) | Skipping would drop the stop and every ride stop at it; joining keeps its code, coordinates and city, and production has the same coordinates for it. The joined name is the three fragments end to end | A rule for the name that matches production's, which is not known |
+| **A date-time filter without a timezone offset answers 422, not production's 500** ([#91](https://github.com/NoamGaash/stride-lite/pull/91), by [@TzivyaFireman](https://github.com/TzivyaFireman)) | It is the client's mistake, and a 500 reads as an outage. An intended departure from byte-for-byte: [finding 16](FINDINGS.md#16-a-date-time-without-a-timezone-is-a-server-error) | — |
 
 ## What the agent actually did
 

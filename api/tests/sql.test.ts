@@ -226,6 +226,16 @@ describe('date-time parameters', () => {
     expect(() => q({ from: '2026-05-20T08:00:00' })).toThrow(TzRequired)
   })
 
+  it('rejects an offset-less value as a bad request (422), not a server error', () => {
+    expect(() => q({ from: '2026-05-20T08:00:00' })).toThrow(TzRequired)
+    expect(() => q({ from: '2026-05-20T08:00:00' })).toThrow(BadRequest)
+  })
+
+  it('names the offending parameter in the message', () => {
+    expect(() => q({ from: '2026-05-20T08:00:00' })).toThrow(/^from: a timezone offset is required/)
+    expect(() => q({ to: '2026-05-20T08:00:00' })).toThrow(/^to: a timezone offset is required/)
+  })
+
   // Production answers 422 "invalid datetime format" here, not the 500 that an
   // offset-less timestamp gets: a date-only string never reaches SQLAlchemy.
   it('rejects a bare date as a bad request rather than a missing offset', () => {
