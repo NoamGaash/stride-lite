@@ -608,7 +608,7 @@ on purpose, because it walks forward from the newest snapshot actually loaded.
 
 `deploy/aws/bootstrap.sh` ends by starting `stride-first-load.service`, a `oneshot` unit that
 runs [`scripts/first-load.sh`](../scripts/first-load.sh) once. Five stages, each skipped when
-the state file on the data volume says it finished:
+the `first_load` table says it finished:
 
 | Stage | What it does |
 | --- | --- |
@@ -620,10 +620,12 @@ the state file on the data volume says it finished:
 
 Five properties, each of which is the answer to a way this can go wrong.
 
-**It is resumable, and the state lives on the data volume.** `/var/lib/clickhouse/first-load.state`
-is one append-only line per stage, so the file reads as a log of what happened and when. The
-volume is the right lifetime: it outlives the instance exactly as the data it describes does, so
-replacing the instance under it does not restart a load that finished. `Restart=on-failure` with
+**It is resumable, and the record lives in the database.** The `first_load` table
+([`db/first-load.sql`](../db/first-load.sql)) gets a row when a stage starts and when it finishes,
+so it reads as a log of what happened and when. It lives exactly as long as the data it describes:
+replacing the instance, or the pod, does not restart a load that finished. `scripts/backup.sh`
+leaves it out of the copy, because it says how this database was filled and not another one.
+`Restart=on-failure` with
 `RestartSec=600` retries, and `TimeoutStartSec=infinity` is not decoration — the default start
 timeout is 90 seconds and this job is measured in hours.
 
@@ -642,7 +644,7 @@ refresh in flight, and starts it again.
 **It refuses to empty a database it has no record of loading.** A retry of the history stage
 truncates the data tables, because `RESTORE` will not write into a table that already holds rows
 (measured: `CANNOT_RESTORE_TABLE`) and a stream that died half way leaves part of itself behind.
-So a populated database with no state file stops the script rather than being emptied by it. CI
+So a populated database with no first load recorded stops the script rather than being emptied by it. CI
 asserts this one, because it is the only failure mode here that destroys rather than delays.
 
 **It asks whether a backup exists before trying to restore one.** An absent backup means rebuild
@@ -653,7 +655,7 @@ Watching it:
 
 ```bash
 aws ssm send-command --instance-ids "$ID" --document-name AWS-RunShellScript \
-  --parameters commands='["systemctl status stride-first-load --no-pager","cat /var/lib/clickhouse/first-load.state","tail -40 /var/log/stride-first-load.log","curl -fsS http://127.0.0.1/status"]'
+  --parameters commands='["systemctl status stride-first-load --no-pager","clickhouse client --query \"SELECT * FROM stride.first_load ORDER BY at\"","tail -40 /var/log/stride-first-load.log","curl -fsS http://127.0.0.1/status"]'
 ```
 
 The `deploy` workflow prints the same three things into its job summary, so an ordinary push

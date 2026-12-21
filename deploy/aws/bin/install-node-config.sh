@@ -27,6 +27,18 @@ put() {
 # The API's image first: the unit installed below runs it. Tests skip this.
 [ "${PULL_IMAGE:-1}" = 0 ] || "$(dirname "$0")/pull-image.sh"
 
+# The first load's record moves from a file into the database it describes. Here
+# because the deploy that brings this change still runs the previous deploy.sh.
+# To be removed once the node has been deployed with it.
+state=$ROOT/var/lib/clickhouse/first-load.state
+if [ -f "$state" ]; then
+  ch="${CH_CLIENT:-clickhouse client} --database ${CH_DB:-stride}"
+  $ch --multiquery < "$SRC/../../../db/first-load.sql"
+  $ch --date_time_input_format best_effort --query "INSERT INTO first_load FORMAT TSV" < "$state"
+  rm "$state"
+  echo "moved $state into the first_load table"
+fi
+
 clickhouse_changed=0
 units_changed=0
 

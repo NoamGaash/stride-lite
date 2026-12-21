@@ -565,8 +565,8 @@ policy מכיר בריפו אחד.
 ו-`ingest/catchup.sh` מסרב ל-DB ריק בכוונה, כי הוא מתקדם מה-snapshot האחרון שנטען בפועל.
 
 `deploy/aws/bootstrap.sh` מסיים בהפעלת `stride-first-load.service`, יחידת `oneshot` שמריצה את
-[`scripts/first-load.sh`](../scripts/first-load.sh) פעם אחת. חמישה שלבים, כל אחד נדלג כשקובץ
-המצב שעל כרך הדאטא אומר שהוא הסתיים:
+[`scripts/first-load.sh`](../scripts/first-load.sh) פעם אחת. חמישה שלבים, כל אחד נדלג כשהטבלה
+`first_load` אומרת שהוא הסתיים:
 
 | שלב | מה הוא עושה |
 | --- | --- |
@@ -578,10 +578,12 @@ policy מכיר בריפו אחד.
 
 חמש תכונות, כל אחת תשובה לדרך שבה זה יכול להישבר.
 
-**אפשר להמשיך מנקודת העצירה, והמצב יושב על כרך הדאטא.**
-`/var/lib/clickhouse/first-load.state` הוא שורה אחת לשלב, בהוספה בלבד, כך שהקובץ נקרא כיומן של
-מה קרה ומתי. הכרך הוא אורך החיים הנכון: הוא שורד את המכונה בדיוק כמו הדאטא שהוא מתאר, ולכן
-החלפת המכונה מתחתיו אינה מתחילה מחדש טעינה שהסתיימה. `Restart=on-failure` עם `RestartSec=600`
+**אפשר להמשיך מנקודת העצירה, והרישום יושב בתוך ה-DB.** הטבלה `first_load`
+([`db/first-load.sql`](../db/first-load.sql)) מקבלת שורה כששלב מתחיל וכשהוא מסתיים, כך שהיא נקראת
+כיומן של מה קרה ומתי. היא חיה בדיוק כמו הדאטא שהיא מתארת: החלפת המכונה, או ה-pod, אינה מתחילה
+מחדש טעינה שהסתיימה. `scripts/backup.sh` משאיר אותה מחוץ לעותק, כי היא אומרת איך ה-DB הזה התמלא
+ולא איך התמלא אחר.
+`Restart=on-failure` עם `RestartSec=600`
 מנסה שוב, ו-`TimeoutStartSec=infinity` אינו קוסמטיקה — ברירת המחדל היא 90 שניות והעבודה הזאת
 נמדדת בשעות.
 
@@ -598,7 +600,7 @@ policy מכיר בריפו אחד.
 
 **היא מסרבת לרוקן DB שאין לה תיעוד שהיא טענה.** ניסיון חוזר של שלב ההיסטוריה מרוקן את טבלאות
 הדאטא, כי `RESTORE` אינו כותב לטבלה שכבר מחזיקה שורות (נמדד: `CANNOT_RESTORE_TABLE`) וזרימה
-שמתה באמצע משאירה חלק מעצמה. לכן DB מאוכלס בלי קובץ מצב עוצר את הסקריפט במקום להתרוקן על ידו.
+שמתה באמצע משאירה חלק מעצמה. לכן DB מאוכלס בלי רישום של טעינה ראשונה עוצר את הסקריפט במקום להתרוקן על ידו.
 ה-CI בודק דווקא את זה, כי זו צורת הכשל היחידה כאן שהורסת ולא רק מעכבת.
 
 **היא שואלת אם קיים גיבוי לפני שהיא מנסה לשחזר.** גיבוי שאינו קיים אומר לבנות מחדש מנתונים
@@ -609,7 +611,7 @@ policy מכיר בריפו אחד.
 
 ```bash
 aws ssm send-command --instance-ids "$ID" --document-name AWS-RunShellScript \
-  --parameters commands='["systemctl status stride-first-load --no-pager","cat /var/lib/clickhouse/first-load.state","tail -40 /var/log/stride-first-load.log","curl -fsS http://127.0.0.1/status"]'
+  --parameters commands='["systemctl status stride-first-load --no-pager","clickhouse client --query \"SELECT * FROM stride.first_load ORDER BY at\"","tail -40 /var/log/stride-first-load.log","curl -fsS http://127.0.0.1/status"]'
 ```
 
 ה-workflow בשם `deploy` מדפיס את אותם שלושה דברים לסיכום ה-job, כך ש-push רגיל מדווח לאן
