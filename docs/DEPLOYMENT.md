@@ -618,7 +618,7 @@ the `first_load` table says it finished:
 | `backfill` | `ingest/backfill-range.sh` from the history watermark to today |
 | `publish` | `BACKUP` to our own bucket, so no later instance repeats the public rebuild |
 
-Five properties, each of which is the answer to a way this can go wrong.
+Six properties, each of which is the answer to a way this can go wrong.
 
 **It is resumable, and the record lives in the database.** The `first_load` table
 ([`db/first-load.sql`](../db/first-load.sql)) gets a row when a stage starts and when it finishes,
@@ -646,6 +646,10 @@ truncates the data tables, because `RESTORE` will not write into a table that al
 (measured: `CANNOT_RESTORE_TABLE`) and a stream that died half way leaves part of itself behind.
 So a populated database with no first load recorded stops the script rather than being emptied by it. CI
 asserts this one, because it is the only failure mode here that destroys rather than delays.
+
+**It starts over cleanly after a restore that was cut off.** `RESTORE` runs in the server and goes
+on after its client is gone, so a retry first stops the earlier one, and then empties every data
+table that has rows, whichever of them the restore had reached.
 
 **It asks whether a backup exists before trying to restore one.** An absent backup means rebuild
 from public data; a broken one means stop and look; and a failed `RESTORE`'s exit code does not
