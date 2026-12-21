@@ -122,7 +122,7 @@ scripts/          כלים שרצים בכל מקום: apply-all.sh, schedule.sh
                   backup.sh, gtfs-archive.sh, naim-rt-request.sh, check-production.sh, ...
 tests/            בדיקות של כל אלה
 deploy/aws/       השרת ב-AWS: Terraform, יחידות systemd, cron, bootstrap, deploy.sh והבדיקות שלו
-deploy/hasadna/   README בלבד: מה נמצא ב-hasadna-iac ומה ב-hasadna-k8s
+deploy/hasadna/   README בלבד: איך התשתית של הסדנה עובדת, והמעבר אליה
 deploy/local/     הגדרות ClickHouse לתחנת עבודה, ש-up.sh משתמש בהן
 docs/             תכנון, החלטות, ממצאים, מדידות, פריסה, הרצה מקומית
 ```
