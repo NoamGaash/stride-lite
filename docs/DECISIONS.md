@@ -58,6 +58,7 @@ results as production.
 | **A deploy reaches AWS only through the deploy workflow, after approval**; nothing on the node polls for commits (2026-11-25) | A timer that deploys a merge before anyone approved it |
 | **No dead code and nothing that runs without a purpose. The documentation describes the current state; decisions live here, not in the README** (2026-11-25) | History notes in the docs, and a job that runs only to skip |
 | **AI agents must identify themselves** when acting in the project (the repo's own rule) | — |
+| **How Hasadna's infrastructure works, and what moving to it takes, is written in `deploy/hasadna/README.md`** (2026-12-21) | Each session working it out again from their repositories |
 | **The first load's record lives in ClickHouse, not in a file** (2026-12-21) | A volume in Hasadna's cluster that exists only to hold a few lines about a database on another server |
 | **GTFS loads well even on a day the Ministry's feed is broken**, read by streaming rather than through local files (2026-12-02) | A day that stops every later day behind it, and temporary files that outlive a failed run |
 

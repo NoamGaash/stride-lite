@@ -114,7 +114,7 @@ scripts/          tools that run anywhere: apply-all.sh, schedule.sh, migrate.sh
                   backup.sh, gtfs-archive.sh, naim-rt-request.sh, check-production.sh, ...
 tests/            tests of the above
 deploy/aws/       the AWS node: Terraform, systemd units, cron, bootstrap, deploy.sh, its tests
-deploy/hasadna/   README only: what lives in hasadna-iac and hasadna-k8s
+deploy/hasadna/   README only: how Hasadna's infrastructure works, and moving to it
 deploy/local/     ClickHouse settings for a workstation, used by up.sh
 docs/             design, decisions, findings, measurements, deployment, local setup
 ```
