@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/first-load.sh restoring a real backup from a local S3 (moto) into a
 # database the schema was already applied to, with the ingest scripts stubbed:
-# it resumes after a failure, keeps its record out of the backup, and never
+# it resumes after a failure and after a restore cut off half way, keeps its record out of the backup, and never
 # takes a query it could not run for a stage that did not.
 #
 #   S3=http://127.0.0.1:5000 CH_CLIENT="clickhouse client" tests/first-load.sh
@@ -48,6 +48,10 @@ for db in $SRC $DB; do
 done
 q "INSERT INTO $SRC.siri_vehicle_location (id, siri_snapshot_id, recorded_at_time) SELECT 1, 1, now()"
 q "INSERT INTO $SRC.siri_snapshot_seen VALUES ('2026/11/07/08/00')"
+# Incompressible, so that a restore held to 1 MB/s is still running when killed.
+q "INSERT INTO $SRC.siri_stop (id, code) SELECT number, number FROM numbers(10)"
+q "CREATE TABLE $SRC.bulk (s String) ENGINE = MergeTree ORDER BY tuple()"
+q "INSERT INTO $SRC.bulk SELECT randomString(1000) FROM numbers(15000)"
 # A database that finished its own first load, one migration behind this commit.
 $CH --database $SRC --multiquery < db/first-load.sql
 q "INSERT INTO $SRC.first_load (stage, status) VALUES ('publish', 'done')"
@@ -55,17 +59,31 @@ last=$(basename "$(ls db/migrations/*.sql | tail -1)")
 q "DELETE FROM $SRC.schema_migrations WHERE name = '$last'"
 CH_DB=$SRC CH_CLIENT="$CH" scripts/backup.sh save "$URL/src/" > /dev/null
 
+# The client is killed and the server goes on restoring, as when a pod is
+# replaced. What it had restored by then is in siri_stop and not yet in
+# siri_vehicle_location.
+restores() { q "SELECT count() FROM system.processes WHERE query LIKE 'RESTORE DATABASE%$DB%'"; }
+export -f load; export W DB SRC CH URL
+setsid bash -c 'load "$CH --max_backup_bandwidth 1000000"' & pid=$!
+for _ in $(seq 100); do [ "$(restores)" = 0 ] || break; sleep 0.1; done
+sleep 1; kill -9 -- -"$pid"; wait "$pid" 2> /dev/null || true
+[ "$(restores)" = 1 ] || fail "the restore did not outlive its client, so this proves nothing"
+q "INSERT INTO $DB.siri_stop (id, code) VALUES (99, 99)"
+
 touch "$W/gtfs.down"
 load && fail "the GTFS stage failed and the load exited 0"
+[ "$(restores)" = 0 ] || fail "the restore that was cut off is still running beside the new one"
 [ "$(rows)" = 1 ] || fail "restored $(rows) rows, want 1"
+got=$(q "SELECT (SELECT count() FROM $DB.siri_stop), (SELECT count() FROM $DB.bulk) FORMAT CSV")
+[ "$got" = 10,15000 ] || fail "after a restore cut off half way, siri_stop and bulk hold $got rows, want 10,15000"
 got=$(q "SELECT stage, status FROM $DB.first_load ORDER BY at FORMAT CSV" | tr -d '"' | tr '\n' ' ')
-[ "$got" = "history,started source,restore history,done gtfs,started " ] || fail "recorded: $got"
+[ "$got" = "history,started history,started source,restore history,done gtfs,started " ] || fail "recorded: $got"
 [ "$(q "SELECT count() FROM $DB.schema_migrations WHERE name = '$last'")" = 1 ] || fail "$last did not run over the restored data"
 
 rm "$W/gtfs.down"
 load "$W/bin/flaky" && fail "a failed state query did not stop the load"
 [ "$(rows)" = 1 ] || fail "a failed state query emptied the database"
-[ "$(q "SELECT count() FROM $DB.first_load WHERE stage = 'history'")" = 2 ] || fail "a failed state query re-ran the history stage"
+[ "$(q "SELECT count() FROM $DB.first_load WHERE stage = 'history'")" = 3 ] || fail "a failed state query re-ran the history stage"
 
 load || fail "the load did not resume"
 grep -qx 'history: already done' "$W/out" || fail "the history stage ran again"

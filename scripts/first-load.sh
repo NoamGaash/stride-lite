@@ -100,21 +100,49 @@ watermark() {
         SELECT max(snapshot_id) FROM siri_snapshot)" | cut -d/ -f1-3 | tr / -
 }
 
-rows_loaded() { ch --query "SELECT count() FROM siri_vehicle_location"; }
+# The tables this load fills that hold rows. Left out: the ones that describe the
+# database rather than its data, which have rows before any load.
+filled_tables() {
+  ch --query "
+    SELECT name FROM system.tables
+    WHERE database = '$CH_DB' AND engine LIKE '%MergeTree%' AND total_rows > 0
+      AND name NOT IN ('schema_migrations', 'first_load', 'node_metrics')
+    ORDER BY name FORMAT TSV" < /dev/null
+}
+
+# RESTORE belongs to the server: it goes on after its client is gone, so one from
+# an attempt that was cut off would write alongside this one.
+stop_earlier_restore() {
+  local running id waited=0
+  while :; do
+    # The server shows the query reformatted, with or without the backticks.
+    running=$(ch --query "
+      SELECT query_id FROM system.processes
+      WHERE match(query, '^RESTORE DATABASE (.+ AS )?.?$CH_DB.? (EXCEPT|FROM) ') FORMAT TSV" < /dev/null)
+    [ -n "$running" ] || return 0
+    [ "$waited" -lt 600 ] || { echo "an earlier restore is still running after 10 min; not racing it" >&2; exit 1; }
+    for id in $running; do
+      echo "   stopping an earlier restore that outlived its client: $id"
+      # KILL is an error when the query has just ended, which the next look settles.
+      ch --query "KILL QUERY WHERE query_id = '$id' ASYNC FORMAT Null" < /dev/null || true
+    done
+    sleep 5
+    waited=$((waited + 5))
+  done
+}
 
 # Called before an attempt at the history stage, and the reason the stage is
 # re-runnable at all: RESTORE refuses a table that already holds rows (measured:
-# CANNOT_RESTORE_TABLE), and a dump load that died half way leaves part of
-# itself behind. Emptying first is safe here and only here, because this stage
-# only runs when no load has ever finished on this volume.
+# CANNOT_RESTORE_TABLE), and an attempt that died half way leaves some tables
+# full and others empty. Emptying first is safe here and only here, because this
+# stage only runs when no load has ever finished in this database.
 clear_for_retry() {
-  [ "$(rows_loaded)" != 0 ] || return 0
+  local tables t
+  tables=$(filled_tables)
+  [ -n "$tables" ] || return 0
   echo "   a previous attempt left rows behind; emptying the data tables first"
-  local t
-  for t in $(ch --query "SELECT name FROM system.tables
-                         WHERE database = '$CH_DB' AND engine LIKE '%MergeTree%'
-                           AND name NOT IN ('schema_migrations', 'first_load') FORMAT TSV"); do
-    ch --query "TRUNCATE TABLE \`$t\` SETTINGS max_table_size_to_drop = 0"
+  for t in $tables; do
+    ch --query "TRUNCATE TABLE \`$t\` SETTINGS max_table_size_to_drop = 0" < /dev/null
   done
 }
 
@@ -185,6 +213,7 @@ backup_exists() {
 
 load_history() {
   pause_chain
+  stop_earlier_restore
   clear_for_retry
   if backup_exists; then
     echo "restoring from $BACKUP_URL"
@@ -278,10 +307,10 @@ ch --multiquery < db/first-load.sql
 
 # Refusing is the whole point of this check. A database with rows in it and no
 # first load recorded is one somebody else filled; clear_for_retry would empty it.
-loaded=$(rows_loaded)
+filled=$(filled_tables)
 history=$(state_of history)
-if [ "$history" = "" ] && [ "$loaded" != 0 ]; then
-  echo "$CH_DB already holds $loaded vehicle locations and $CH_DB.first_load records no first load." >&2
+if [ "$history" = "" ] && [ -n "$filled" ]; then
+  echo "$CH_DB already holds rows in" $filled "and $CH_DB.first_load records no first load." >&2
   echo "Refusing, because a retry of the history stage empties the data tables." >&2
   echo "To load this database from scratch anyway, say so explicitly:" >&2
   echo "  INSERT INTO $CH_DB.first_load (stage, status) VALUES ('history', 'started')" >&2
