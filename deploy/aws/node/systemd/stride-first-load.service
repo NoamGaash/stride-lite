@@ -6,7 +6,7 @@
 #
 # Restart=on-failure with ten minutes between tries, because every stage is
 # resumable and the usual reason to fail is the network. The script keeps its
-# own state on the data volume and skips what finished.
+# record in the database and skips what finished.
 #
 # node.env holds AWS_REGION, BACKUP_URL and BACKUP_ROLE_ARN, written by
 # deploy/aws/bootstrap.sh from Terraform. Optional so that a node bootstrapped before

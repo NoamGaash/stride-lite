@@ -58,6 +58,7 @@ results as production.
 | **A deploy reaches AWS only through the deploy workflow, after approval**; nothing on the node polls for commits (2026-11-25) | A timer that deploys a merge before anyone approved it |
 | **No dead code and nothing that runs without a purpose. The documentation describes the current state; decisions live here, not in the README** (2026-11-25) | History notes in the docs, and a job that runs only to skip |
 | **AI agents must identify themselves** when acting in the project (the repo's own rule) | — |
+| **The first load's record lives in ClickHouse, not in a file** (2026-12-21) | A volume in Hasadna's cluster that exists only to hold a few lines about a database on another server |
 | **GTFS loads well even on a day the Ministry's feed is broken**, read by streaming rather than through local files (2026-12-02) | A day that stops every later day behind it, and temporary files that outlive a failed run |
 
 ## What the agent interpreted, chose, or assumed
@@ -87,6 +88,7 @@ None of the following was requested. Each is a judgement call, and each could be
 | **A deploy names its commit**: the one whose image CI has just published | main may already be at a commit whose image does not exist yet, and nothing retries a failed deploy | — |
 | **The SIRI requester's timer is enabled only once the key is in `node.env`** | Without the Ministry's key every run would be skipped, four times a minute | — |
 | **In Hasadna's cluster, the schema and the ingest jobs share one `Recreate` pod**: `scripts/apply-all.sh` as its init container, `scripts/schedule.sh` as its container | Separate CronJobs cannot share a `flock`, and two writers mint the same ids; one pod keeps the AWS node's locking as it is | A lock inside ClickHouse that CronJobs could share |
+| **A backup leaves out `first_load` and `node_metrics`, and a restore replaces `schema_migrations` with the backup's and then migrates** | The first two describe the database they are in. `RESTORE` refuses a table with rows, and all three have rows a minute after the schema is applied; migrations recorded over empty tables have not run over the restored data | — |
 | **A deploy removes the node's units that the repository no longer has** | A unit deleted from `deploy/aws/node` would otherwise keep running on the node | — |
 | **A GTFS row broken across lines is joined back, not skipped** (`ingest/gtfs-stitch.awk`) | Skipping would drop the stop and every ride stop at it; joining keeps its code, coordinates and city, and production has the same coordinates for it. The joined name is the three fragments end to end | A rule for the name that matches production's, which is not known |
 | **A date-time filter without a timezone offset answers 422, not production's 500** ([#91](https://github.com/NoamGaash/stride-lite/pull/91), by [@TzivyaFireman](https://github.com/TzivyaFireman)) | It is the client's mistake, and a 500 reads as an outage. An intended departure from byte-for-byte: [finding 16](FINDINGS.md#16-a-date-time-without-a-timezone-is-a-server-error) | — |
@@ -147,3 +149,7 @@ Measured, in a session, and reproducible by [docs/LOCAL-DB.md](LOCAL-DB.md):
   and each failed run left its download in `/tmp`. Loaded 2026-11-28 with the streaming loader
   on a workstation on 2026-12-02 in 41 s: 3,068 routes, as production has for that day; stop
   6158 at 31.79913, 35.231968, as production has it.
+- Found that restoring a backup into a database the schema was already applied to fails with
+  `CANNOT_RESTORE_TABLE` on `node_metrics`: on ClickHouse 26.11.1 on 2026-12-21, with one
+  vehicle location, against a local S3. `tests/first-load.sh` covers it; the published 270 GB
+  backup has not been restored with this version.

@@ -60,6 +60,12 @@ else
   dest="S3('$URL')"
 fi
 
+# Two tables describe the database they are in and not its data: which stages of
+# the first load ran here, and this node's load and memory. A copy of the first
+# would tell the next database that it is already loaded; the second has rows a
+# minute after the schema is applied, and RESTORE refuses a table with rows.
+except() { echo "EXCEPT TABLES \`$1\`.first_load, \`$1\`.node_metrics"; }
+
 case $ACTION in
   save)
     # Safe to run with the ingest chain live: BACKUP copies the parts that exist
@@ -69,7 +75,7 @@ case $ACTION in
     #
     # Not --async: the caller is a systemd unit or an operator who wants the
     # exit code to mean the backup is complete.
-    $CH <<< "BACKUP DATABASE \`$CH_DB\` TO $dest"
+    $CH <<< "BACKUP DATABASE \`$CH_DB\` $(except "$CH_DB") TO $dest"
     ;;
   restore)
     # allow_different_table_def because the tables are already there: the
@@ -77,9 +83,9 @@ case $ACTION in
     # since the backup was taken is a difference that matters not at all for
     # the data being restored into an empty table.
     if [ "$BACKUP_DB" = "$CH_DB" ]; then
-      $CH <<< "RESTORE DATABASE \`$CH_DB\` FROM $dest SETTINGS allow_different_table_def = 1"
+      $CH <<< "RESTORE DATABASE \`$CH_DB\` $(except "$CH_DB") FROM $dest SETTINGS allow_different_table_def = 1"
     else
-      $CH <<< "RESTORE DATABASE \`$BACKUP_DB\` AS \`$CH_DB\` FROM $dest SETTINGS allow_different_table_def = 1"
+      $CH <<< "RESTORE DATABASE \`$BACKUP_DB\` AS \`$CH_DB\` $(except "$BACKUP_DB") FROM $dest SETTINGS allow_different_table_def = 1"
     fi
     ;;
   *)

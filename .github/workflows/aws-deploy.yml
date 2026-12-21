@@ -197,7 +197,7 @@ jobs:
             --document-name AWS-RunShellScript \
             --comment "first-load status" \
             --timeout-seconds 600 \
-            --parameters commands='["systemctl is-active stride-first-load || true","cat /var/lib/clickhouse/first-load.state 2>/dev/null || echo \"no first-load state yet\"","curl -fsS http://127.0.0.1/status"]' \
+            --parameters commands='["systemctl is-active stride-first-load || true","clickhouse client --query \"SELECT * FROM stride.first_load ORDER BY at\" || echo \"no first load recorded yet\"","curl -fsS http://127.0.0.1/status"]' \
             --query 'Command.CommandId' --output text)
           for _ in $(seq 1 30); do
             status=$(aws ssm get-command-invocation --command-id "$id" \

@@ -10,7 +10,7 @@
 # ingest/catchup.sh deliberately refuses an empty database ("a first load is
 # ./up.sh, not a catch-up"). Nothing loaded history. This does.
 #
-# Five stages, each skipped when the state file says it finished:
+# Five stages, each skipped when the first_load table says it finished:
 #
 #   history   everything up to the dump's last day — from a backup of ours if
 #             there is one, otherwise from the public dump
@@ -24,9 +24,10 @@
 # history is first because a retry of it empties the data tables, and anything
 # loaded before it would be emptied with them.
 #
-# The state file lives on the data volume, which is the right lifetime: it
-# outlives the instance exactly as the data it describes does, so replacing the
-# instance under the volume does not restart a load that already finished.
+# The record is a table in the database it describes, so it lives exactly as long
+# as the data does: whatever runs this script can be replaced without restarting
+# a load that finished. It says how this database was filled, which is not true
+# of another one, so scripts/backup.sh leaves it out of the copy.
 #
 # It takes /var/lock/stride-catchup, the lock the hourly ingest/catchup.sh cron
 # already uses with flock -n. So a catch-up tick during a first load does not
@@ -45,7 +46,6 @@ cd "$(dirname "$0")/.."
 
 CH_DB=${CH_DB:-stride}
 CH=${CH_CLIENT:-clickhouse client}
-STATE=${FIRST_LOAD_STATE:-/var/lib/clickhouse/first-load.state}
 LOCK=${FIRST_LOAD_LOCK:-/var/lock/stride-catchup}
 DUMP_URL=${DUMP_URL:-https://openbus-stride-public.s3.eu-west-1.amazonaws.com/stride_db.sql.zst}
 # Where our own copy of the built database is, if we have one. Empty means the
@@ -60,24 +60,25 @@ ch() { $CH --database "$CH_DB" "$@"; }
 
 say() { printf '\n== %s\n' "$*"; }
 
-# One line per stage, append-only, so the file reads as a log of what happened
-# and when rather than only as a set of flags.
+# Append-only, so the table reads as a log of what happened and when rather than
+# only as a set of flags.
 state_of() {
-  [ -f "$STATE" ] || return 0
-  awk -v s="$1" -F'\t' '$1 == s { v = $2 } END { print v }' "$STATE"
+  ch --query "SELECT argMax(status, at) FROM first_load WHERE stage = '$1'" < /dev/null
 }
 
 mark() {
-  mkdir -p "$(dirname "$STATE")"
-  printf '%s\t%s\t%s\n' "$1" "$2" "$(date -Is)" >> "$STATE"
+  ch --query "INSERT INTO first_load (stage, status) VALUES ('$1', '$2')" < /dev/null
 }
 
 # A stage runs when it has not finished. A stage that started and did not finish
 # is a crash, and the function for it is responsible for being re-runnable.
 stage() {
-  local name=$1
+  local name=$1 state
   shift
-  if [ "$(state_of "$name")" = "done" ]; then
+  # Assigned on its own line so that a failed query stops the script. Inside the
+  # test it would read as "not done", and a second history stage empties the data.
+  state=$(state_of "$name")
+  if [ "$state" = "done" ]; then
     echo "$name: already done"
     return 0
   fi
@@ -112,7 +113,7 @@ clear_for_retry() {
   local t
   for t in $(ch --query "SELECT name FROM system.tables
                          WHERE database = '$CH_DB' AND engine LIKE '%MergeTree%'
-                           AND name != 'schema_migrations' FORMAT TSV"); do
+                           AND name NOT IN ('schema_migrations', 'first_load') FORMAT TSV"); do
     ch --query "TRUNCATE TABLE \`$t\` SETTINGS max_table_size_to_drop = 0"
   done
 }
@@ -187,7 +188,12 @@ load_history() {
   clear_for_retry
   if backup_exists; then
     echo "restoring from $BACKUP_URL"
+    # The backup brings its own record of migrations, and RESTORE refuses a table
+    # that has rows, so this database's goes first. Migrations newer than the
+    # backup then run over the data it brought.
+    ch --query "TRUNCATE TABLE schema_migrations"
     CH_DB="$CH_DB" CH_CLIENT="$CH" ./scripts/backup.sh restore "$BACKUP_URL"
+    CH_DB="$CH_DB" CH_CLIENT="$CH" ./scripts/migrate.sh
     mark source restore
   else
     echo "no copy of ours to restore; rebuilding from the public dump"
@@ -235,7 +241,9 @@ publish_backup() {
   fi
   # Restoring from one bucket and publishing to another is how a node seeds a
   # new home for the backup from the old one.
-  if [ "$(state_of source)" = restore ] && [ "$BACKUP_PUBLISH" = "$BACKUP_URL" ]; then
+  local source
+  source=$(state_of source)
+  if [ "$source" = restore ] && [ "$BACKUP_PUBLISH" = "$BACKUP_URL" ]; then
     echo "this node was restored from $BACKUP_URL; the copy there is the one it came from"
     return 0
   fi
@@ -266,15 +274,17 @@ if ! flock -n 9; then
   exit 0
 fi
 
+ch --multiquery < db/first-load.sql
+
 # Refusing is the whole point of this check. A database with rows in it and no
-# first load recorded is either a volume whose state file was lost or an
-# operator running this on a working node; clear_for_retry would empty it.
+# first load recorded is one somebody else filled; clear_for_retry would empty it.
 loaded=$(rows_loaded)
-if [ "$(state_of history)" = "" ] && [ "$loaded" != 0 ]; then
-  echo "$CH_DB already holds $loaded vehicle locations and $STATE records no first load." >&2
+history=$(state_of history)
+if [ "$history" = "" ] && [ "$loaded" != 0 ]; then
+  echo "$CH_DB already holds $loaded vehicle locations and $CH_DB.first_load records no first load." >&2
   echo "Refusing, because a retry of the history stage empties the data tables." >&2
-  echo "To load this volume from scratch anyway, say so explicitly: append a" >&2
-  echo "tab-separated line reading history, started and a timestamp to $STATE." >&2
+  echo "To load this database from scratch anyway, say so explicitly:" >&2
+  echo "  INSERT INTO $CH_DB.first_load (stage, status) VALUES ('history', 'started')" >&2
   exit 1
 fi
 

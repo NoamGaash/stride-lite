@@ -107,6 +107,7 @@ jobs:
           moto_server -p 5000 > /dev/null 2>&1 &
           for _ in $(seq 30); do curl -sf "$S3/moto-api/" > /dev/null && break; sleep 1; done
           tests/backup.sh
+          tests/first-load.sh
 
   schema:
     # The schema has to apply to a clean ClickHouse, which is cheap to prove and
@@ -243,10 +244,9 @@ jobs:
           ./clickhouse client --query "
             INSERT INTO stride.siri_vehicle_location (id, siri_snapshot_id, recorded_at_time)
             SELECT 1, 1, now()"
-          if FIRST_LOAD_STATE=$PWD/first-load.state \
-             FIRST_LOAD_LOCK=$PWD/first-load.lock \
+          if FIRST_LOAD_LOCK=$PWD/first-load.lock \
              ./scripts/first-load.sh; then
-            echo "first-load.sh ran against a populated database with no state file"
+            echo "first-load.sh ran against a populated database with no first load recorded"
             exit 1
           fi
           ./clickhouse client --query "TRUNCATE TABLE stride.siri_vehicle_location"
@@ -374,7 +374,10 @@ jobs:
         env:
           BRANCH: ${{ github.head_ref }}
         run: |
+          printf 'history\tdone\t2026-11-07T08:09:10+00:00\n' | sudo tee /var/lib/clickhouse/first-load.state
           sudo COMMIT="$HEAD_SHA" BRANCH="$BRANCH" /opt/stride-lite/deploy/aws/bin/deploy.sh
+          test "$(clickhouse client --query "SELECT * FROM stride.first_load")" = "$(printf 'history\tdone\t2026-11-07 08:09:10.000000')"
+          test ! -e /var/lib/clickhouse/first-load.state
           test "$(sudo git -C /opt/stride-lite rev-parse HEAD)" = "$HEAD_SHA"
           systemctl is-active clickhouse stride-api
           curl -fsS http://127.0.0.1/healthz

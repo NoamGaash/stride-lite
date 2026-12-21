@@ -18,8 +18,8 @@
 | ה-Deployment ‏`stride-lite-api` | פקודת ברירת המחדל של ה-image, ה-API | בלי מצב, אז אפשר להחליף אותו בכל רגע |
 | ה-Deployment ‏`stride-lite-jobs`, ‏`Recreate` | init container ‏`scripts/apply-all.sh`, ואחריו `scripts/schedule.sh` | כותב אחד בכל רגע: השרשרת מנפיקה מזהים כ-`max(id) + row_number()`, ושני כותבים במקביל נותנים מזהה אחד לשתי שורות. המיגרציות מסתיימות לפני שה-jobs מתחילים, ה-jobs חולקים את מנעולי ה-`flock` של pod אחד, ו-pod של גרסה חדשה מתחיל רק אחרי שהישן נעצר |
 
-`scripts/schedule.sh` מריץ את הטעינה הראשונה פעם אחת (ניתנת להמשך, והמצב שלה ב-`FIRST_LOAD_STATE`,
-שחייב לשרוד את ה-pod), catch-up כל שעה ו-GTFS כל יום.
+`scripts/schedule.sh` מריץ את הטעינה הראשונה פעם אחת (ניתנת להמשך: הטבלה `first_load`
+ב-DB רושמת כל שלב), catch-up כל שעה ו-GTFS כל יום. ה-pod לא שומר שום דבר על דיסק.
 
 ## מה ה-image קורא
 
@@ -30,4 +30,4 @@
 | `BACKUP_URL` | `scripts/first-load.sh` משחזר ממנו לתוך DB ריק |
 | `ARCHIVE_BUCKET` | `scripts/gtfs-archive.sh`, `scripts/naim-rt-request.sh` |
 | `API_URL` | `scripts/check-production.sh` |
-| `FIRST_LOAD_STATE`, `LOCK_DIR` | המצב של `scripts/first-load.sh`, ואיפה `scripts/schedule.sh` שומר את המנעולים שלו |
+| `LOCK_DIR` | איפה `scripts/schedule.sh` שומר את המנעולים שלו |
