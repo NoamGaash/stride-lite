@@ -17,9 +17,17 @@ export CH_CLIENT=${CH_CLIENT:-clickhouse client}
 
 ./scripts/wait-for-clickhouse.sh
 
-loaded=$($CH_CLIENT --query "
-  SELECT count() FROM system.view_refreshes
-  WHERE database = '$CH_DB' AND startsWith(view, 'enrich_')")
+# The first load's own record, where there is one. A restore brings the
+# enrichment's views with it, so while it runs they are registered and say
+# nothing about whether the load is done.
+if [ "$($CH_CLIENT --query "EXISTS TABLE \`$CH_DB\`.first_load")" = 1 ]; then
+  loaded=$($CH_CLIENT --query "
+    SELECT argMax(status, at) = 'done' FROM \`$CH_DB\`.first_load WHERE stage = 'live'")
+else
+  loaded=$($CH_CLIENT --query "
+    SELECT count() FROM system.view_refreshes
+    WHERE database = '$CH_DB' AND startsWith(view, 'enrich_')")
+fi
 
 if [ "$loaded" = 0 ]; then
   PROJECTIONS=0 ./scripts/apply-schema.sh

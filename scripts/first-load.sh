@@ -10,7 +10,7 @@
 # ingest/catchup.sh deliberately refuses an empty database ("a first load is
 # ./up.sh, not a catch-up"). Nothing loaded history. This does.
 #
-# Five stages, each skipped when the first_load table says it finished:
+# Six stages, each skipped when the first_load table says it finished:
 #
 #   history   everything up to the dump's last day — from a backup of ours if
 #             there is one, otherwise from the public dump
@@ -236,6 +236,13 @@ load_history() {
     CH_DB="$CH_DB" CH_CLIENT="$CH" ./scripts/migrate.sh
     mark source dump
   fi
+  # Where the backfill starts. Recorded now, because a minute after the live
+  # stage the newest snapshot is today's, and a backfill retried after that
+  # would start from today and leave the gap behind.
+  local from
+  from=$(watermark)
+  [ -n "$from" ] || { echo "no watermark: the history stage loaded nothing" >&2; exit 1; }
+  mark watermark "$from"
   resume_chain
 }
 
@@ -250,8 +257,8 @@ install_live_chain() {
 
 backfill_the_gap() {
   local from
-  from=$(watermark)
-  [ -n "$from" ] || { echo "no watermark: the history stage loaded nothing" >&2; exit 1; }
+  from=$(state_of watermark)
+  [ -n "$from" ] || { echo "no watermark recorded by the history stage" >&2; exit 1; }
   echo "archive from $from to today"
   CH_DB="$CH_DB" CH_CLIENT="$CH" ./ingest/backfill-range.sh "$from" "$(date -u +%F)"
 }
@@ -277,17 +284,41 @@ publish_backup() {
     return 0
   fi
   echo "publishing to $BACKUP_PUBLISH so no later instance repeats the public rebuild"
+  # An earlier attempt's BACKUP may still be running in the server, and if it
+  # finished, its copy is complete: a backup's manifest is written last.
+  local waited=0
+  while [ "$(ch --query "SELECT count() FROM system.processes WHERE match(query, '^BACKUP DATABASE .?$CH_DB.? ')" < /dev/null)" != 0 ]; do
+    [ "$waited" -lt 86400 ] || { echo "an earlier backup has run for a day" >&2; return 1; }
+    echo "   waiting for an earlier backup to finish"
+    sleep 60
+    waited=$((waited + 60))
+  done
+  local out
+  if out=$(CH_DB="$CH_DB" CH_CLIENT="$CH" ./scripts/backup.sh save "$BACKUP_PUBLISH" 2>&1); then
+    echo "$out"
+    return 0
+  fi
+  echo "$out" >&2
+  if grep -q BACKUP_ALREADY_EXISTS <<< "$out"; then
+    echo "   an earlier attempt already published it"
+    return 0
+  fi
   # A failure here is reported rather than swallowed, and it leaves the unit
   # retrying — which is right, because an unpublished copy means the next
   # instance reads Hasadna's bucket again. It is worth being loud that the data
   # itself is fine: every earlier stage finished, so this node is complete and
   # serving, and only the copy for the *next* node is missing.
-  if ! CH_DB="$CH_DB" CH_CLIENT="$CH" ./scripts/backup.sh save "$BACKUP_PUBLISH"; then
-    echo "could not publish to $BACKUP_PUBLISH." >&2
-    echo "This node is loaded and serving — the whole history is here. What is missing" >&2
-    echo "is the copy that would spare the next instance a rebuild from public data." >&2
-    return 1
-  fi
+  echo "could not publish to $BACKUP_PUBLISH." >&2
+  echo "This node is loaded and serving — the whole history is here. What is missing" >&2
+  echo "is the copy that would spare the next instance a rebuild from public data." >&2
+  return 1
+}
+
+# Last, because filling a projection rewrites every part of its table, and the
+# copy published above is smaller without them. They are what keeps some
+# endpoints under the API's timeout, and a restored database has none.
+build_projections() {
+  CH_DB="$CH_DB" CH_CLIENT="$CH" ./scripts/apply-schema.sh
 }
 
 gtfs_today() {
@@ -310,7 +341,7 @@ ch --multiquery < db/first-load.sql
 filled=$(filled_tables)
 history=$(state_of history)
 if [ "$history" = "" ] && [ -n "$filled" ]; then
-  echo "$CH_DB already holds rows in" $filled "and $CH_DB.first_load records no first load." >&2
+  echo "$CH_DB already holds rows in $(echo "$filled" | tr "\n" " ")and $CH_DB.first_load records no first load." >&2
   echo "Refusing, because a retry of the history stage empties the data tables." >&2
   echo "To load this database from scratch anyway, say so explicitly:" >&2
   echo "  INSERT INTO $CH_DB.first_load (stage, status) VALUES ('history', 'started')" >&2
@@ -322,6 +353,7 @@ stage gtfs     gtfs_today
 stage live     install_live_chain
 stage backfill backfill_the_gap
 stage publish  publish_backup
+stage projections build_projections
 
 say "where it stands"
 ch --query "

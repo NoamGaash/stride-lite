@@ -66,6 +66,12 @@ fi
 # minute after the schema is applied, and RESTORE refuses a table with rows.
 except() { echo "EXCEPT TABLES \`$1\`.first_load, \`$1\`.node_metrics"; }
 
+# The server sends nothing until BACKUP or RESTORE ends, and the client gives up
+# after receive_timeout, 300 s by default, while the server goes on. A first load
+# would then take a restore that succeeded for one that failed, and start it over.
+# A client given its own receive_timeout keeps it: the client refuses the flag twice.
+case $CH in *receive_timeout*) ;; *) CH="$CH --receive_timeout=172800" ;; esac
+
 case $ACTION in
   save)
     # Safe to run with the ingest chain live: BACKUP copies the parts that exist

@@ -14,6 +14,11 @@ export LOCK_DIR=$W/locks
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ran() { : > "$W/ran"; "$W/scripts/schedule.sh" tick "$1" > /dev/null; sort "$W/ran" | tr '\n' ' '; }
 
+# Nothing runs on a tick until the first load has finished.
+[ "$(ran 04:20)" = "" ] || fail "04:20 before the first load finished ran: $(ran 04:20)"
+[ "$(ran 05:17)" = "" ] || fail "05:17 before the first load finished ran: $(ran 05:17)"
+touch "$W/locks/first-load.done"
+
 [ "$(ran 04:20)" = "gtfs " ] || fail "04:20 ran: $(ran 04:20)"
 [ "$(ran 05:17)" = "catchup " ] || fail "05:17 ran: $(ran 05:17)"
 [ "$(ran 05:18)" = "" ] || fail "05:18 ran: $(ran 05:18)"
@@ -25,10 +30,11 @@ exec 9>&-
 
 # At start: the first load, and only then a catch-up. first-load.sh does
 # nothing when the catch-up holds its lock, so the other order skips the load.
-: > "$W/ran"
+rm "$W/locks/first-load.done"; : > "$W/ran"
 # Its own process group, so the jobs it started go with it.
 setsid "$W/scripts/schedule.sh" > /dev/null & pid=$!
 sleep 3; kill -- -"$pid"
 [ "$(tr '\n' ' ' < "$W/ran")" = "first-load catchup " ] || fail "at start ran: $(tr '\n' ' ' < "$W/ran")"
+[ -e "$W/locks/first-load.done" ] || fail "a finished first load did not let the ticks run"
 
 echo "schedule: ok"

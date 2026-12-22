@@ -71,6 +71,11 @@ load_day() {
           (SELECT id FROM gtfs_ride WHERE gtfs_route_id IN
               (SELECT id FROM gtfs_route WHERE date = {date:Date}))) AS ride_stops
   FORMAT Vertical"
+
+  # Last: a day is loaded once this row exists, and a load cut off before it is
+  # done again, from the step it reached.
+  $CH --database "$CH_DB" --param_date="$date_iso" \
+      --query "INSERT INTO backfill_progress (step, day) VALUES ('gtfs', {date:Date})" < /dev/null
 }
 
 if [ $# -ge 3 ]; then
@@ -83,7 +88,7 @@ missing=$($CH --database "$CH_DB" --query "
     SELECT DISTINCT toDate(replaceAll(substring(siri_snapshot_id, 1, 10), '/', '-')) AS d
     FROM siri_snapshot_seen
     UNION DISTINCT SELECT today())
-  WHERE d NOT IN (SELECT DISTINCT assumeNotNull(date) FROM gtfs_route WHERE date IS NOT NULL)
+  WHERE d NOT IN (SELECT day FROM backfill_progress WHERE step = 'gtfs')
   ORDER BY d DESC
   FORMAT TSV" </dev/null)
 [ -n "$missing" ] || { echo "== up to date"; exit 0; }

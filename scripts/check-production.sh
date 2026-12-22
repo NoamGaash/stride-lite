@@ -12,7 +12,7 @@
 # spaced out, as api/tests/differential.test.ts does. Exits non-zero if any
 # check failed; every check runs either way.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit
 API=${API_URL:?set API_URL to the deployment to check}
 failed=0
 pass() { echo "PASS  $*"; }

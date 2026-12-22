@@ -8,10 +8,13 @@
 #   catch-up     after it, and at :17 every hour
 #   GTFS         at 04:20 UTC every day
 #
+# The ticks run nothing until the first load has finished: both mint ids, and
+# between two attempts at the load no lock is held to keep them out.
+#
 #   scripts/schedule.sh            run forever
 #   scripts/schedule.sh tick HH:MM start what is due at that minute, and return
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit
 LOCKS=${LOCK_DIR:-/tmp}
 # scripts/first-load.sh takes the catch-up's lock, so a tick during a load does not run.
 export FIRST_LOAD_LOCK=$LOCKS/stride-catchup
@@ -24,9 +27,11 @@ run() {
 
 first_load() {
   until run first-load stride-first-load ./scripts/first-load.sh; do sleep 600; done
+  touch "$LOCKS/first-load.done"
 }
 
 tick() {
+  [ -e "$LOCKS/first-load.done" ] || return 0
   case $1 in ??:17) run catchup stride-catchup ./ingest/catchup.sh & ;; esac
   case $1 in 04:20) run gtfs stride-gtfs ./ingest/gtfs.sh & ;; esac
   wait
