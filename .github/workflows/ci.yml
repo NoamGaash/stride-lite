@@ -11,6 +11,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lint:
+    # Nearly all the logic here is bash. Warnings and errors fail the build; the
+    # info-level notes are mostly words the code means to split.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck -S warning
+      - name: actionlint
+        env:
+          SHELLCHECK_OPTS: -S warning
+        run: |
+          bash <(curl -sSf https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash) 1.7.7
+          ./actionlint -color
+
   api:
     runs-on: ubuntu-latest
     defaults:
@@ -98,7 +113,7 @@ jobs:
         run: tests/gtfs-stitch.sh
       - name: s3:// URLs resolve in their own bucket's region
         run: tests/bucket-region.sh
-      - name: Back up and restore, signed with a static key
+      - name: Back up and restore, signed with a static key; a GTFS day cut off part way loads again whole
         env:
           CH_CLIENT: ./clickhouse client
           S3: http://127.0.0.1:5000
@@ -108,6 +123,7 @@ jobs:
           for _ in $(seq 30); do curl -sf "$S3/moto-api/" > /dev/null && break; sleep 1; done
           tests/backup.sh
           tests/first-load.sh
+          tests/gtfs-rederive.sh
 
   schema:
     # The schema has to apply to a clean ClickHouse, which is cheap to prove and
