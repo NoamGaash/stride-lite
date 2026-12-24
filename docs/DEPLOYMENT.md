@@ -617,7 +617,7 @@ the `first_load` table says it finished:
 | `live` | `ingest/siri.sql`, `ingest/enrich.sql`, `ingest/gtfs-link.sql`, `ingest/duration-history.sql`, `ingest/health.sql` — the chain that keeps it current from here |
 | `backfill` | `ingest/backfill-range.sh` from the history's last day, recorded when the history stage ended, to today |
 | `publish` | `BACKUP` to our own bucket, so no later instance repeats the public rebuild |
-| `projections` | `scripts/apply-schema.sh` with its projections. Last, because filling one rewrites every part of its table and the published copy is smaller without them |
+| `projections` | `scripts/apply-schema.sh` with its projections. After the publish, because filling one rewrites every part of its table and the published copy is smaller without them. It runs even when the publish failed, and the load still exits non-zero, so the publish is retried |
 
 Nine properties, each of which is the answer to a way this can go wrong.
 
@@ -655,17 +655,19 @@ table that has rows, whichever of them the restore had reached.
 **It waits for a restore however long it takes.** The server sends nothing until `BACKUP` or
 `RESTORE` ends, and the client gives up after `receive_timeout`, 300 s by default, while the
 server goes on. `scripts/backup.sh` raises it to two days, unless the caller's client sets its own.
-A publish retried after its client gave up waits for the earlier `BACKUP` and takes
-`BACKUP_ALREADY_EXISTS` as done, because a backup's manifest is written last.
+A publish retried after its client gave up waits for the earlier `BACKUP`. It takes
+`BACKUP_ALREADY_EXISTS` as done only when `system.backups` says this server made that copy, so a
+copy from another node does not pass for this one.
 
 **The backfill starts where the history ended, on every attempt.** The history stage records the
 newest day it loaded. Reading it later would read the live chain's newest snapshot, which is
 today's within a minute, and a retried backfill would leave the gap behind.
 
-**Nothing else writes until it is done.** A deploy during a first load installs the schema
-without projections and not the ingest chain: `scripts/apply-all.sh` asks the `first_load` table,
-not whether the enrichment's views exist, because a restore brings those. In the `stride-lite-jobs`
-pod the hourly catch-up and the daily GTFS load wait for the first load to finish.
+**Nothing else writes before it is safe to.** `scripts/apply-all.sh` asks the `first_load` table,
+not whether the enrichment's views exist, because a restore brings those. A deploy installs the
+ingest chain only after the `live` stage, and the projections only after the `publish` stage. In
+the `stride-lite-jobs` pod the hourly catch-up and the daily GTFS load wait for the `backfill`
+stage, so a publish that keeps failing does not hold them back.
 
 **It asks whether a backup exists before trying to restore one.** An absent backup means rebuild
 from public data; a broken one means stop and look; and a failed `RESTORE`'s exit code does not

@@ -40,6 +40,12 @@ load_day() {
   local date_iso="$year-$month-$day"
   local zip="$ARCHIVE/$year/$month/$day/israel-public-transportation.zip"
 
+  if [ "$($CH --database "$CH_DB" --param_date="$date_iso" --query "
+      SELECT count() FROM backfill_progress WHERE step = 'gtfs' AND day = {date:Date}" < /dev/null)" != 0 ]; then
+    echo "== $date_iso is already loaded"
+    return 0
+  fi
+
   # Read before anything is staged, so an unreadable day truncates nothing.
   echo "== reading $date_iso"
   $CH --query "SELECT count() FROM s3('$zip :: agency.txt', NOSIGN, 'LineAsString')" </dev/null > /dev/null
@@ -57,6 +63,25 @@ load_day() {
           --input_format_allow_errors_num=0
     printf '   %-12s %s rows\n' "$t" "$($CH --database "$CH_DB" --query "SELECT count() FROM gtfs_raw_$t" </dev/null)"
   done
+
+  # A day with rows and no record of a finished load was cut off part way, and
+  # its rows go before it is derived again: each step below mints ids from its
+  # table's max, so a step that finds its day's rows either skips them or, for
+  # the ride stops, adds every one a second time. ALTER ... DELETE rather than
+  # DELETE, which a table with projections refuses (gtfs_ride_stop has one).
+  if [ "$($CH --database "$CH_DB" --param_date="$date_iso" --query "
+      SELECT (SELECT count() FROM gtfs_route WHERE date = {date:Date})
+           + (SELECT count() FROM gtfs_stop WHERE date = {date:Date})" < /dev/null)" != 0 ]; then
+    echo "== clearing what a load cut off part way left of $date_iso"
+    $CH --database "$CH_DB" --param_date="$date_iso" --multiquery <<'SQL'
+SET mutations_sync = 2;
+ALTER TABLE gtfs_ride_stop DELETE WHERE gtfs_ride_id IN (SELECT id FROM gtfs_ride WHERE gtfs_route_id IN (SELECT id FROM gtfs_route WHERE date = {date:Date}));
+ALTER TABLE gtfs_ride DELETE WHERE gtfs_route_id IN (SELECT id FROM gtfs_route WHERE date = {date:Date});
+ALTER TABLE gtfs_stop_mot_id DELETE WHERE gtfs_stop_id IN (SELECT id FROM gtfs_stop WHERE date = {date:Date});
+ALTER TABLE gtfs_stop DELETE WHERE date = {date:Date};
+ALTER TABLE gtfs_route DELETE WHERE date = {date:Date};
+SQL
+  fi
 
   echo "== deriving"
   $CH --database "$CH_DB" --param_date="$date_iso" --multiquery < ingest/gtfs.sql

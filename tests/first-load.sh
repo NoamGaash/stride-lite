@@ -3,7 +3,8 @@
 # database the schema was already applied to, with the ingest scripts stubbed:
 # it resumes after a failure and after a restore cut off half way, waits for a
 # restore however long it takes, backfills from where the history ends, keeps
-# a deploy from installing the chain before it is done, builds projections,
+# a deploy from installing the chain or the projections early, builds the
+# projections even when the publish fails, takes only its own copy as published,
 # keeps its record out of the backup, and never takes a query it could not run
 # for a stage that did not.
 #
@@ -50,7 +51,7 @@ chmod +x "$W"/ingest/*.sh "$W"/bin/*
 
 load() {
   PATH="$W/bin:$PATH" CH_DB=$DB BACKUP_DB=$SRC CH_CLIENT="${1:-$CH}" FIRST_LOAD_LOCK="$W/lock" \
-    BACKUP_URL="$URL/src/" BACKUP_PUBLISH="$URL/dst/" "$W/scripts/first-load.sh" > "$W/out" 2>&1
+    BACKUP_URL="$URL/src/" BACKUP_PUBLISH="${PUBLISH:-$URL/dst/}" "$W/scripts/first-load.sh" > "$W/out" 2>&1
 }
 rows() { q "SELECT count() FROM $DB.siri_vehicle_location"; }
 
@@ -116,16 +117,26 @@ load "$W/bin/flaky" && fail "a failed state query did not stop the load"
 touch "$W/backfill.down"
 load && fail "the backfill failed and the load exited 0"
 grep -qx 'history: already done' "$W/out" || fail "the history stage ran again"
+deploy() { (cd "$W" && CH_DB=$DB CH_CLIENT="$CH" ./scripts/apply-all.sh > "$W/apply-all.out" 2>&1) || fail "apply-all failed: $(tail -3 "$W/apply-all.out")"; }
+projections() { q "SELECT count() FROM system.projections WHERE database = '$DB'"; }
+deploy
+[ "$(projections)" = 0 ] || fail "a deploy during the backfill declared projections before the copy was published"
 q "INSERT INTO $DB.siri_snapshot_seen VALUES ('$(date -u +%Y/%m/%d)/08/00')"
 rm "$W/backfill.down"
-load || fail "the load did not resume"
+# And the publish fails: a bucket that is not there.
+PUBLISH="$S3/stride-first-load-no-such-bucket/x/" load && fail "the publish failed and the load exited 0"
 got=$(tr '\n' ' ' < "$W/backfill-from")
 [ "$got" = "2026-11-07 2026-11-07 " ] || fail "the backfill started from: $got, want 2026-11-07 both times"
-[ "$(q "SELECT count() FROM system.projections WHERE database = '$DB'")" -gt 0 ] || fail "no projections after the first load"
+[ "$(projections)" -gt 0 ] || fail "a failed publish held back the projections"
+load || fail "the load did not resume"
 load || fail "a finished load failed"
 [ "$(grep -c 'already done' "$W/out")" = 6 ] || fail "a finished load ran a stage again"
 
-# A publish whose BACKUP finished after its client gave up.
+# A copy already where the publish goes, which this server did not make.
+curl -sf -T "$W/out" "$URL/foreign/.backup" > /dev/null
 q "INSERT INTO $DB.first_load (stage, status) VALUES ('publish', 'started')"
+PUBLISH="$URL/foreign/" load && fail "took a copy this server did not make for its own"
+
+# A publish whose BACKUP finished after its client gave up.
 load || fail "publishing again over a complete copy failed: $(grep -m1 -o 'BACKUP_ALREADY_EXISTS' "$W/out")"
 echo "first-load: ok"

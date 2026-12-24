@@ -20,6 +20,8 @@
 #   backfill  the archive from the history watermark to today
 #   publish   a backup to our own bucket, so no later instance repeats the
 #             public rebuild
+#   projections  the ones a restore does not bring. Run even when the publish
+#             failed, which is retried on the next attempt
 #
 # history is first because a retry of it empties the data tables, and anything
 # loaded before it would be emptied with them.
@@ -84,7 +86,8 @@ stage() {
   fi
   say "$name"
   mark "$name" started
-  "$@"
+  # || return: called as the condition of an ||, errexit is off in here.
+  "$@" || return
   mark "$name" "done"
 }
 
@@ -284,25 +287,18 @@ publish_backup() {
     return 0
   fi
   echo "publishing to $BACKUP_PUBLISH so no later instance repeats the public rebuild"
-  # An earlier attempt's BACKUP may still be running in the server, and if it
-  # finished, its copy is complete: a backup's manifest is written last.
-  local waited=0
-  while [ "$(ch --query "SELECT count() FROM system.processes WHERE match(query, '^BACKUP DATABASE .?$CH_DB.? ')" < /dev/null)" != 0 ]; do
+  # An earlier attempt's BACKUP may still be running in the server. Waited for
+  # rather than raced: backup.sh takes the copy it finishes as this one.
+  local waited=0 running
+  while :; do
+    running=$(ch --query "SELECT count() FROM system.processes WHERE match(query, '^BACKUP DATABASE .?$CH_DB.? ')" < /dev/null) || return 1
+    [ "$running" = 0 ] && break
     [ "$waited" -lt 86400 ] || { echo "an earlier backup has run for a day" >&2; return 1; }
     echo "   waiting for an earlier backup to finish"
     sleep 60
     waited=$((waited + 60))
   done
-  local out
-  if out=$(CH_DB="$CH_DB" CH_CLIENT="$CH" ./scripts/backup.sh save "$BACKUP_PUBLISH" 2>&1); then
-    echo "$out"
-    return 0
-  fi
-  echo "$out" >&2
-  if grep -q BACKUP_ALREADY_EXISTS <<< "$out"; then
-    echo "   an earlier attempt already published it"
-    return 0
-  fi
+  CH_DB="$CH_DB" CH_CLIENT="$CH" ./scripts/backup.sh save "$BACKUP_PUBLISH" && return 0
   # A failure here is reported rather than swallowed, and it leaves the unit
   # retrying — which is right, because an unpublished copy means the next
   # instance reads Hasadna's bucket again. It is worth being loud that the data
@@ -314,8 +310,8 @@ publish_backup() {
   return 1
 }
 
-# Last, because filling a projection rewrites every part of its table, and the
-# copy published above is smaller without them. They are what keeps some
+# After the publish, because filling a projection rewrites every part of its
+# table, and the copy published above is smaller without them. They are what keeps some
 # endpoints under the API's timeout, and a restored database has none.
 build_projections() {
   CH_DB="$CH_DB" CH_CLIENT="$CH" ./scripts/apply-schema.sh
@@ -325,8 +321,10 @@ gtfs_today() {
   CH_DB="$CH_DB" CH_CLIENT="$CH" ./ingest/gtfs.sh
 }
 
-# So a load that dies with the chain stopped does not leave it stopped.
-trap resume_chain EXIT INT TERM
+# So a load that dies with the chain stopped does not leave it stopped. A signal
+# also ends the script: a trap that returns would carry on with the next stage.
+trap resume_chain EXIT
+trap 'exit 143' INT TERM
 
 exec 9> "$LOCK"
 if ! flock -n 9; then
@@ -352,7 +350,11 @@ stage history  load_history
 stage gtfs     gtfs_today
 stage live     install_live_chain
 stage backfill backfill_the_gap
-stage publish  publish_backup
+# A failed publish does not hold back the projections: the node serves without
+# the copy, and not well without them. The exit code still reports it, so the
+# load is retried and the publish with it.
+published=0
+stage publish  publish_backup || published=$?
 stage projections build_projections
 
 say "where it stands"
@@ -368,3 +370,4 @@ ch --query "
   SELECT table, command, parts_to_do
   FROM system.mutations
   WHERE database = '$CH_DB' AND NOT is_done FORMAT PrettyCompact"
+exit "$published"

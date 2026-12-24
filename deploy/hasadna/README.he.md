@@ -40,8 +40,13 @@
 | משתנה | בשביל |
 |---|---|
 | `CH_URL`, `CH_USER`, `CH_PASSWORD`, `CH_DB` | ה-API (`api/src/ch.ts`) |
-| `CH_CLIENT` | הסקריפטים, למשל `clickhouse client --host … --user … --password …` |
+| `CH_CLIENT` | הסקריפטים, למשל `clickhouse client --host …` |
+| `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` | `clickhouse client` עצמו, כדי שהסיסמה לא תופיע בשום שורת פקודה |
 | `BACKUP_URL` | `scripts/first-load.sh` משחזר ממנו לתוך DB ריק |
+| `BACKUP_PUBLISH` | לאן `scripts/first-load.sh` מפרסם את העותק שלו כשהטעינה מסתיימת |
+| `BACKUP_DB` | שם ה-DB בתוך הגיבוי, כשהוא לא `CH_DB`. בעותק שפורסם הוא `stride` |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | `scripts/backup.sh`, לשני הבאקטים |
+| `MAX_DAYS`, `GTFS_ARCHIVE` | `ingest/gtfs.sh`: כמה ימים חסרים ריצה אחת טוענת (40), ואיפה הפידים |
 | `ARCHIVE_BUCKET` | `scripts/gtfs-archive.sh`, `scripts/naim-rt-request.sh` |
 | `API_URL` | `scripts/check-production.sh` |
 | `LOCK_DIR` | איפה `scripts/schedule.sh` שומר את המנעולים שלו |
@@ -53,7 +58,8 @@
 1. **מריצים apply ל-[hasadna-iac#5](https://github.com/hasadna/hasadna-iac/pull/5)**: השרת עם
    ClickHouse, הסיסמאות ב-Vault, רשומת ה-DNS ובאקט הגיבוי.
 2. **`strideLiteImage` ב-[hasadna-k8s#56](https://github.com/hasadna/hasadna-k8s/pull/56) מצביע על
-   image שנבנה מה-`main` של הריפו הזה**, וממזגים את #56. ‏`strideLite.enabled` הוא `false`, ולכן זה
+   image שנבנה מה-`main` של הריפו הזה וכולל את
+   [#95](https://github.com/NoamGaash/stride-lite/pull/95)**, וממזגים את #56. ‏`strideLite.enabled` הוא `false`, ולכן זה
    לא מפעיל כלום.
 3. **`strideLite.enabled: true`**. ה-pod של ה-jobs מתקין את הסכמה, משחזר את הגיבוי הציבורי (כ-270
    GB), משלים את הפער מאז הגיבוי ומפרסם עותק לבאקט של הסדנה. אם הוא מוחלף באמצע, הוא ממשיך מהשלב
@@ -61,9 +67,40 @@
 4. **`API_URL=https://open-bus-api.hasadna.org.il scripts/check-production.sh` עובר.**
 5. **הלקוחות עוברים לכתובת החדשה, והשרת ב-AWS נכבה ידנית.** עד אז הוא ממשיך להתעדכן מ-`main`.
 
+## מה ידוע ומה לא
+
+ידוע מהריפוים של הסדנה, שנקראו ב-22.12.2026 ומצוטטים בטבלה למעלה: איך שינויים מגיעים לשרתים
+ול-cluster, איך ערכים וסודות מגיעים ל-chart, והמוסכמות לשרת DB, ל-SSH, לניטור ולדיסקים.
+
+לא נמדד, ולכל היותר הערכה עד שירוץ שם:
+
+- **כמה זמן לוקח השחזור.** הוא לא הורץ עם הגרסה הזו, ולא בשום מקום חוץ מ-AWS. שם הרצפה היא 35
+  דקות, לפי דיסק `gp3` ב-125 MB לשנייה ([DEPLOYMENT.he.md](../../docs/DEPLOYMENT.he.md#יום-ראשון)). הדיסק של
+  Kamatera ורוחב הפס שלו מ-`us-east-1` לא ידועים.
+- **כמה זמן לוקח ה-backfill.** הגיבוי שפורסם נלקח ב-10.11.2026 (חותמת הזמן ב-manifest שלו, נקראה
+  ב-24.12.2026), אז ה-backfill מכסה כל יום מאז. בשרת ב-AWS הוא רץ ב-337 שניות ליום, כלומר 45 ימים
+  הם כארבע שעות שם.
+- **כמה עולה השחזור.** כ-270 GB יוצאים מ-`us-east-1` של AWS לאינטרנט. במחיר הציבורי של AWS,
+  ‏$0.09 ל-GB, זה כ-$24, פחות מה שנשאר מ-100 ה-GB בחודש ש-AWS לא מחייב עליהם. החיוב הולך לחשבון
+  שמחזיק את הגיבוי שפורסם.
+- **מי עוד מוריד את הגיבויים.** שני הבאקטים פתוחים לקריאה, כי כל מה שבהם הוא מידע ציבורי. לכן כל
+  אחד יכול להוריד אותם, ובעל הבאקט משלם על התעבורה.
+- **האם המשאבים ב-chart מספיקים.** ה-requests וה-limits של ה-API ושל ה-jobs הם ניחוש, שנכתב לפני
+  שמשהו רץ ב-cluster.
+- **לכמה זמן הדיסק מספיק.** 400 GB הם 372.5 GiB. היסטוריה מלאה הייתה כ-265 GiB ב-7.11.2026, והיא
+  גדלה בכ-70 GiB בשנה ([DEPLOYMENT.he.md](../../docs/DEPLOYMENT.he.md#למה-350-gb)). זה כשנה וחצי. ‏
+  `disk_sizes_gb` נמצא ב-`ignore_changes`, אז אחרי זה מגדילים את הדיסק ידנית ב-Kamatera.
+
 מה שרק הסדנה יכולה לענות עליו:
 
-- האם `172.16.0.17` פנויה ברשת הפנימית?
+- האם `172.16.0.17` פנויה ברשת הפנימית? שרתי ה-rke2 מקבלים את הכתובות הפנימיות שלהם מ-Kamatera
+  ולא מהקוד (`rke2.tf`), כך שהכתובות שבריפו אינן כל מה שתפוס.
+- האם pods מגיעים ל-`172.16.0.17` מכתובת ב-`172.16.0.0/16`? ה-firewall והמשתמשים של ClickHouse
+  מתירים את הטווח הזה. אם pods יוצאים עם כתובת של רשת ה-pods, צריך להוסיף גם אותה לשניהם.
+- האם דיסק הדאטא הוא `/dev/sdb`? כך נקראים דיסקי ה-Ceph של שרתי ה-rke2 (`rke2.tf`). אם לא, ההתקנה
+  נעצרת בלי לפרמט כלום.
 - האם מקובל להתקין את ClickHouse דרך `remote-exec` של Terraform?
 - האם האימות של letsencrypt עובר דרך ה-proxy של Cloudflare, שהכתובת הזו צריכה בשביל ה-cache?
 - מה מעדכן את ה-tag של ה-image: deploy key לריפו הזה, או Argo CD Image Updater?
+- האם ingress-nginx רואה את הכתובת של הלקוח מאחורי ה-proxy של Cloudflare? לא נמצאה הגדרת real-ip
+  ב-hasadna-k8s. בלעדיה רשימת החסימה של openbus ולוגי הבקשות רואים את הכתובות של Cloudflare.
