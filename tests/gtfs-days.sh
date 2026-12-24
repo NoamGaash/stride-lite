@@ -31,24 +31,31 @@ exit 0
 STUB
 chmod +x "$BIN/curl"
 
-# Seeds SIRI on the given days and GTFS on the given days, runs the script, and
+# Seeds SIRI on the given days, GTFS days recorded as loaded, and routes with no
+# such record (a load cut off before it finished), runs the script, and
 # sets $gets (days it tried to read, in order) and $rc. Nothing may be left
 # in TMPDIR, whatever failed.
 run() {
-  local siri=$1 gtfs=$2 d values=""
+  local siri=$1 gtfs=$2 partial=${3:-} d values=""
   rm -rf "$BIN/heads" "$BIN/tmp"; touch "$BIN/heads"; mkdir "$BIN/tmp"
   IFS=, read -ra siri_days <<<"$siri"
   for d in "${siri_days[@]}"; do values+="('$(day "$d")/08/00'),"; done
   local gtfs_values=""
   IFS=, read -ra gtfs_days <<<"$gtfs"
-  for d in "${gtfs_days[@]}"; do gtfs_values+="(1, '$(date -u -d "$d" +%F)'),"; done
+  local loaded_values="" partial_values=""
+  for d in "${gtfs_days[@]}"; do gtfs_values+="(1, '$(date -u -d "$d" +%F)'),"; loaded_values+="('gtfs', '$(date -u -d "$d" +%F)'),"; done
+  IFS=, read -ra partial_days <<<"$partial"
+  for d in "${partial_days[@]}"; do partial_values+="(1, '$(date -u -d "$d" +%F)'),"; done
   $CH --multiquery --query "
     DROP DATABASE IF EXISTS $DB;
     CREATE DATABASE $DB;
     CREATE TABLE $DB.siri_snapshot_seen (siri_snapshot_id String) ENGINE = ReplacingMergeTree ORDER BY siri_snapshot_id;
     CREATE TABLE $DB.gtfs_route (id Int32, date Nullable(Date32)) ENGINE = MergeTree ORDER BY id;
+    CREATE TABLE $DB.backfill_progress (step LowCardinality(String), day Date) ENGINE = MergeTree ORDER BY (step, day);
     ${values:+INSERT INTO $DB.siri_snapshot_seen VALUES ${values%,};}
-    ${gtfs_values:+INSERT INTO $DB.gtfs_route VALUES ${gtfs_values%,};}" </dev/null
+    ${gtfs_values:+INSERT INTO $DB.gtfs_route VALUES ${gtfs_values%,};}
+    ${loaded_values:+INSERT INTO $DB.backfill_progress VALUES ${loaded_values%,};}
+    ${partial_values:+INSERT INTO $DB.gtfs_route VALUES ${partial_values%,};}" </dev/null
   rc=0
   PATH="$BIN:$PATH" TMPDIR="$BIN/tmp" GTFS_ARCHIVE=http://127.0.0.1:$PORT/gtfs_archive \
     CH_DB=$DB CH_CLIENT="$CH" ./ingest/gtfs.sh > "$BIN/out" 2>&1 || rc=$?
@@ -66,7 +73,7 @@ want="$(day '10 days ago') "
 [ "$gets" = "$want" ] || { cat "$BIN/out"; echo "FAIL: downloaded '$gets', want '$want'" >&2; exit 1; }
 grep -qx "$NOT_ARCHIVED" "$BIN/heads" || { echo "FAIL: never asked the archive about $NOT_ARCHIVED" >&2; exit 1; }
 [ "$rc" != 0 ] || { echo "FAIL: the download failed and the script still exited 0" >&2; exit 1; }
-others=$($CH --query "SELECT count() FROM system.tables WHERE database = '$DB' AND name NOT IN ('gtfs_route', 'siri_snapshot_seen')" </dev/null)
+others=$($CH --query "SELECT count() FROM system.tables WHERE database = '$DB' AND name NOT IN ('gtfs_route', 'siri_snapshot_seen', 'backfill_progress')" </dev/null)
 [ "$others" = 0 ] || { echo "FAIL: a failed download went on to stage and load ($others tables created)" >&2; exit 1; }
 
 # Newest first: the days people look at are the recent ones, and a long hole
@@ -79,6 +86,11 @@ want="$(day '5 days ago') "
 run "" ""
 want="$(day today) "
 [ "$gets" = "$want" ] || { echo "FAIL: with nothing loaded, downloaded '$gets', want today '$want'" >&2; exit 1; }
+
+# A day whose load was cut off after some routes went in is fetched again.
+run "5 days ago, today" "today" "5 days ago"
+want="$(day '5 days ago') "
+[ "$gets" = "$want" ] || { echo "FAIL: a day with routes and no record of a finished load: fetched '$gets', want '$want'" >&2; exit 1; }
 
 # Every SIRI day has its GTFS: nothing to ask, nothing to fetch.
 run "5 days ago, today" "5 days ago, today"

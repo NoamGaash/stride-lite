@@ -101,7 +101,7 @@ matters:
 | SIRI collection | the existing `open-bus-siri-requester`, unchanged | none |
 | SIRI ingest → raw table | ClickHouse `s3()` + refreshable materialized view | [`ingest/siri.sql`](../ingest/siri.sql) — 3 objects, no scheduler |
 | raw → the API's typed tables | 6 chained refreshable views, ordered by `DEPENDS ON` | [`ingest/enrich.sql`](../ingest/enrich.sql) |
-| GTFS daily refresh | shell: curl, unzip, `clickhouse-client`, then SQL | [`ingest/gtfs.sh`](../ingest/gtfs.sh) + [`ingest/gtfs.sql`](../ingest/gtfs.sql) |
+| GTFS daily refresh | shell: `clickhouse-client` reading the zip in S3, `gtfs-stitch.awk`, then SQL | [`ingest/gtfs.sh`](../ingest/gtfs.sh) + [`ingest/gtfs.sql`](../ingest/gtfs.sql) |
 | Scheduling | ClickHouse `REFRESH EVERY` | **none** |
 | Monitoring | `system.view_refreshes` | **none** |
 | API | TypeScript | the only service |
@@ -186,9 +186,16 @@ database.
 `gtfs_ride` and `gtfs_ride_stop` from it. **One day takes 35 seconds**, against the 1,580 lines
 of Python that do it upstream.
 
-**It is the one thing that needs a scheduler**, and pretending otherwise would be dishonest:
-ClickHouse reads S3 directly but cannot read a multi-file zip, so the feed has to be fetched
-and unpacked by a shell. One line of cron, and `up.sh` does the first load.
+**It is the one thing that needs a scheduler**, and pretending otherwise would be dishonest.
+ClickHouse reads each file straight out of the day's zip in S3, but some days' feeds break a row
+across lines, and [`ingest/gtfs-stitch.awk`](../ingest/gtfs-stitch.awk) joins it back on the way
+in. One line of cron, and `up.sh` does the first load.
+
+**A day counts as loaded once `backfill_progress` records it**, and that row is written last. A
+day with rows and no record was cut off part way. Its rows are deleted before it is derived again,
+because every step mints ids from its table's max, and a day derived twice would hold every ride
+stop twice. `tests/gtfs-rederive.sh` cuts a load off at two points and checks the day comes out
+whole.
 
 Verified against production on 2026-05-20, which both databases hold:
 

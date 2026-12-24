@@ -107,7 +107,7 @@ flowchart TB
 | איסוף SIRI | ה-`open-bus-siri-requester` הקיים, ללא שינוי | אין |
 | ingest של SIRI → טבלה גולמית | ClickHouse `s3()` ועוד materialized view מתרענן | [`ingest/siri.sql`](../ingest/siri.sql) — 3 אובייקטים, בלי scheduler |
 | מהגולמי לטבלאות המוקלדות של ה-API | 6 views מתרעננים בשרשרת, מסודרים ב-`DEPENDS ON` | [`ingest/enrich.sql`](../ingest/enrich.sql) |
-| רענון יומי של GTFS | shell: curl, unzip, `clickhouse-client`, ואז SQL | [`ingest/gtfs.sh`](../ingest/gtfs.sh) ועוד [`ingest/gtfs.sql`](../ingest/gtfs.sql) |
+| רענון יומי של GTFS | shell: ‏`clickhouse-client` שקורא את ה-zip ב-S3, ‏`gtfs-stitch.awk`, ואז SQL | [`ingest/gtfs.sh`](../ingest/gtfs.sh) ועוד [`ingest/gtfs.sql`](../ingest/gtfs.sql) |
 | תזמון | `REFRESH EVERY` של ClickHouse | **אין** |
 | ניטור | `system.view_refreshes` | **אין** |
 | API | TypeScript | השירות היחיד |
@@ -191,9 +191,15 @@ view אינקרמנטלי שמתחזק אותה מהנתונים עצמם, וש�
 גוזר ממנו את `gtfs_route`, `gtfs_stop`, `gtfs_stop_mot_id`, `gtfs_ride` ו-`gtfs_ride_stop`.
 **יום אחד לוקח 35 שניות**, מול 1,580 שורות הפייתון שעושות את זה במקור.
 
-**זה הדבר היחיד שצריך scheduler**, ולהעמיד פנים אחרת יהיה לא כנה: ClickHouse קורא מ-S3 ישירות
-אבל אינו יודע לקרוא zip מרובה-קבצים, אז את הפיד צריך להוריד ולפרוס ב-shell. שורה אחת ב-cron,
-ו-`up.sh` עושה את הטעינה הראשונה.
+**זה הדבר היחיד שצריך scheduler**, ולהעמיד פנים אחרת יהיה לא כנה. ClickHouse קורא כל קובץ ישירות
+מתוך ה-zip של היום ב-S3, אבל בחלק מהימים הפיד שובר שורה על פני כמה שורות,
+ו-[`ingest/gtfs-stitch.awk`](../ingest/gtfs-stitch.awk) מחבר אותה בחזרה בדרך פנימה. שורה אחת
+ב-cron, ו-`up.sh` עושה את הטעינה הראשונה.
+
+**יום נחשב טעון כש-`backfill_progress` רושם אותו**, והשורה הזו נכתבת אחרונה. יום עם שורות ובלי
+רישום נקטע באמצע. השורות שלו נמחקות לפני שגוזרים אותו מחדש, כי כל שלב מנפיק מזהים מה-max של
+הטבלה שלו, ויום שנגזר פעמיים היה מחזיק כל עצירה של נסיעה פעמיים. ‏`tests/gtfs-rederive.sh` קוטע
+טעינה בשתי נקודות ובודק שהיום יוצא שלם.
 
 אומת מול הפרודקשן על 20/05/2026, תאריך ששני המסדים מחזיקים:
 

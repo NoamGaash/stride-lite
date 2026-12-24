@@ -41,8 +41,13 @@ disk.
 | Variable | For |
 |---|---|
 | `CH_URL`, `CH_USER`, `CH_PASSWORD`, `CH_DB` | the API (`api/src/ch.ts`) |
-| `CH_CLIENT` | the scripts, e.g. `clickhouse client --host … --user … --password …` |
+| `CH_CLIENT` | the scripts, e.g. `clickhouse client --host …` |
+| `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` | `clickhouse client` itself, so that the password is on no command line |
 | `BACKUP_URL` | `scripts/first-load.sh` restores from it into an empty database |
+| `BACKUP_PUBLISH` | where `scripts/first-load.sh` publishes its copy once the load is done |
+| `BACKUP_DB` | the database's name inside the backup, when it is not `CH_DB`. The published copy's is `stride` |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | `scripts/backup.sh`, for both buckets |
+| `MAX_DAYS`, `GTFS_ARCHIVE` | `ingest/gtfs.sh`: how many missing days one run loads (40), and where the feeds are |
 | `ARCHIVE_BUCKET` | `scripts/gtfs-archive.sh`, `scripts/naim-rt-request.sh` |
 | `API_URL` | `scripts/check-production.sh` |
 | `LOCK_DIR` | where `scripts/schedule.sh` keeps its locks |
@@ -55,7 +60,8 @@ step reads what the one before it wrote:
 1. **[hasadna-iac#5](https://github.com/hasadna/hasadna-iac/pull/5) is applied**: the server with
    ClickHouse, the passwords in Vault, the DNS record, the backup bucket.
 2. **`strideLiteImage` in [hasadna-k8s#56](https://github.com/hasadna/hasadna-k8s/pull/56) names an
-   image built from this repository's `main`**, and #56 is merged. `strideLite.enabled` is `false`,
+   image built from this repository's `main` that includes
+   [#95](https://github.com/NoamGaash/stride-lite/pull/95)**, and #56 is merged. `strideLite.enabled` is `false`,
    so this starts nothing.
 3. **`strideLite.enabled: true`**. The jobs pod applies the schema, restores the public backup
    (about 270 GB), fills the gap since the backup and publishes a copy to Hasadna's bucket. If it is
@@ -64,10 +70,46 @@ step reads what the one before it wrote:
 5. **The clients move to the new address, and the AWS node is switched off by hand.** Until then it
    keeps deploying from `main`.
 
+## What is known and what is not
+
+Known from Hasadna's repositories, read on 2026-12-22, and cited in the table above: how changes
+reach the servers and the cluster, how values and secrets reach a chart, and the conventions for a
+database server, SSH, monitoring and volumes.
+
+Not measured, and an estimate at best until it has run there:
+
+- **How long the restore takes.** It has not been run with this version, nor anywhere but on AWS.
+  There, the floor is 35 minutes, set by the `gp3` disk at 125 MB/s
+  ([DEPLOYMENT.md](../../docs/DEPLOYMENT.md#day-one)). Kamatera's disk and its bandwidth from
+  `us-east-1` are not known.
+- **How long the backfill takes.** The published backup was taken on 2026-11-10 (its manifest's
+  timestamp, read on 2026-12-24), so the backfill covers every day since then. On the AWS node it
+  ran at 337 s a day, so 45 days are about four hours there.
+- **What the restore costs.** About 270 GB leave AWS `us-east-1` for the internet. At AWS's public
+  rate of $0.09 a GB that is about $24, less whatever is left of the 100 GB a month that AWS does
+  not bill. It is billed to the account that owns the published backup.
+- **Who else downloads the backups.** Both buckets are public-read, because everything in them is
+  public data. Anyone can therefore download them, and the bucket owner pays the egress.
+- **Whether the resources in the chart are enough.** The API's and the jobs' requests and limits
+  are guesses, written before anything ran in the cluster.
+- **How long the disk lasts.** 400 GB is 372.5 GiB. A complete history was about 265 GiB on
+  2026-11-07, and it grows about 70 GiB a year
+  ([DEPLOYMENT.md](../../docs/DEPLOYMENT.md#why-350-gb)). That is about a year and a half.
+  `disk_sizes_gb` is in `ignore_changes`, so after that the disk is grown by hand at Kamatera.
+
 What only Hasadna can answer:
 
-- Is `172.16.0.17` free on the internal network?
+- Is `172.16.0.17` free on the internal network? The rke2 nodes get their internal addresses from
+  Kamatera, not from the code (`rke2.tf`), so the addresses in the repository are not all that is
+  taken.
+- Do pods reach `172.16.0.17` from a `172.16.0.0/16` address? The firewall and the ClickHouse users
+  admit that range. If pods leave with a pod-network address, both need that range too.
+- Is the data disk `/dev/sdb`? The rke2 nodes' Ceph disks are named that way (`rke2.tf`). If it is
+  not, the provisioning stops without formatting anything.
 - Is installing ClickHouse with Terraform's `remote-exec` acceptable?
 - Does letsencrypt's challenge pass through Cloudflare's proxy, which this address needs for its
   cache?
 - Which updates the image tag: a deploy key for this repository, or Argo CD Image Updater?
+- Does ingress-nginx see the client's address behind Cloudflare's proxy? No real-ip configuration
+  was found in hasadna-k8s. Without it the openbus denylist and the request logs see Cloudflare's
+  addresses.

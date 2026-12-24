@@ -35,8 +35,8 @@ ACTION=${1:?usage: backup.sh <save|restore> <s3-url>}
 URL=${2:?usage: backup.sh <save|restore> <s3-url>}
 CH_DB=${CH_DB:-stride}
 CH=${CH_CLIENT:-clickhouse client}
-# The database name inside the backup. Ours was built in a database called prod,
-# so a restore renames it on the way in; a backup this script wrote matches.
+# The database name inside the backup, when it is not CH_DB: a restore renames
+# it on the way in.
 BACKUP_DB=${BACKUP_DB:-$CH_DB}
 BACKUP_ROLE_ARN=${BACKUP_ROLE_ARN:-}
 AWS_REGION=${AWS_REGION:-us-east-1}
@@ -66,6 +66,12 @@ fi
 # minute after the schema is applied, and RESTORE refuses a table with rows.
 except() { echo "EXCEPT TABLES \`$1\`.first_load, \`$1\`.node_metrics"; }
 
+# The server sends nothing until BACKUP or RESTORE ends, and the client gives up
+# after receive_timeout, 300 s by default, while the server goes on. A first load
+# would then take a restore that succeeded for one that failed, and start it over.
+# A client given its own receive_timeout keeps it: the client refuses the flag twice.
+case $CH in *receive_timeout*) ;; *) CH="$CH --receive_timeout=172800" ;; esac
+
 case $ACTION in
   save)
     # Safe to run with the ingest chain live: BACKUP copies the parts that exist
@@ -75,7 +81,21 @@ case $ACTION in
     #
     # Not --async: the caller is a systemd unit or an operator who wants the
     # exit code to mean the backup is complete.
-    $CH <<< "BACKUP DATABASE \`$CH_DB\` $(except "$CH_DB") TO $dest"
+    if out=$($CH <<< "BACKUP DATABASE \`$CH_DB\` $(except "$CH_DB") TO $dest" 2>&1); then
+      echo "$out"
+      exit 0
+    fi
+    echo "$out" >&2
+    # Retried after the client gave up, a BACKUP finds the copy the server went
+    # on to finish. It counts only if this server says it made it: another
+    # node's copy, or one this server never finished, is not this database.
+    if grep -q BACKUP_ALREADY_EXISTS <<< "$out" && [ "$($CH --query "
+        SELECT count() FROM system.backups
+        WHERE status = 'BACKUP_CREATED' AND position(name, '$URL') > 0" < /dev/null)" != 0 ]; then
+      echo "this server already backed up to $URL"
+      exit 0
+    fi
+    exit 1
     ;;
   restore)
     # allow_different_table_def because the tables are already there: the

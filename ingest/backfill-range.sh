@@ -149,7 +149,7 @@ while [ "$(date -u -d "$day" +%s)" -le "$end" ]; do
     echo "$day: $have snapshots already loaded, skipping"
   else
     echo "$day: $have snapshots loaded, fetching"
-    # shellcheck disable=SC2086
+    # shellcheck disable=SC2046 # the date splits into the three arguments backfill.sh takes
     CH_DB="$CH_DB" CH_CLIENT="$CH" "$here/backfill.sh" $(date -u -d "$day" +'%Y %m %d')
     if [ "$ENRICH" = 1 ]; then
       ch --multiquery --param_day="$day" < "$here/enrich-once.sql"

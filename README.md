@@ -44,7 +44,8 @@ the AWS CLI and the ClickHouse binary at CI's versions, and starts nothing until
 
 Every test runs in CI, [`.github/workflows/ci.yml`](.github/workflows/ci.yml), and each step's
 name says what it proves; run the same command locally. A test for a fix is shown failing
-without the fix before it is committed.
+without the fix before it is committed. The rest of what a pull request needs is in
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Where it stands
 
