@@ -1,5 +1,5 @@
 -- Backfill a past range of SIRI snapshots. Driven by ingest/backfill.sh, which
--- substitutes __GLOB__ with the minute names of a day or an hour.
+-- substitutes __GLOB__ with the minute names of an hour.
 --
 -- Identical to the SELECT in ingest/siri.sql except that the glob is given
 -- rather than derived from now(), so the same dedup filter makes it re-runnable.
