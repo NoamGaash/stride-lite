@@ -96,6 +96,7 @@ None of the following was requested. Each is a judgement call, and each could be
 | **The dump downloads in 1 GiB ranges** | CloudFront refuses a response much over 50 GB, and the dump is 154.6 GB | — |
 | **The hourly catch-up also reads again every hour of the last 14 days that holds no snapshot** | The newest snapshot moves past a gap as soon as the live views work again, so a node that stayed up through a failed ingest is never caught up from it. An hour the requester never wrote costs its sixty 404s on every run | A requester outage long enough that the 404s matter |
 | **A deploy removes the API images of earlier deploys before pulling its own** | Each is about 400 MB compressed (measured on the arm64 image of 997c446, 2026-12-27), and the root volume is 20 GB. The running one stays until the restart, so a failed pull leaves the API as it was | — |
+| **A backfilled day is read an hour at a time** | At max_threads=2, a day of 2026-12-24 peaked at 646 MiB and an hour at 139 MiB (ClickHouse 26.10.3, 2026-12-27); the AWS node's ClickHouse has 1.5 GiB, shared with the enrichment. The cost is 24 queries a day instead of one | — |
 | **A retried first load stops an earlier `RESTORE` and starts over**, rather than waiting for it to finish | One history stage has one writer, and nothing says whether the earlier one was healthy. The cost is reading the backup again from the start | A restore cut off often enough that starting over never finishes |
 | **A deploy removes the node's units that the repository no longer has** | A unit deleted from `deploy/aws/node` would otherwise keep running on the node | — |
 | **A GTFS row broken across lines is joined back, not skipped** (`ingest/gtfs-stitch.awk`) | Skipping would drop the stop and every ride stop at it; joining keeps its code, coordinates and city, and production has the same coordinates for it. The joined name is the three fragments end to end | A rule for the name that matches production's, which is not known |
@@ -182,3 +183,7 @@ Measured, in a session, and reproducible by [docs/LOCAL-DB.md](LOCAL-DB.md):
   API's image: every deploy had pulled one and none was ever removed. `pull-image.sh` now
   removes the earlier ones first and prints the root volume's use to the deploy log. Its test
   holds two old images, the running one and the new one: without the change it removed none.
+- On 2026-12-27 the catch-up loaded 2026-12-23 (1,425 snapshots) and then ran out of memory on
+  2026-12-24, reading the day in one query; the deploy of c3f43c6 then failed on the same limit
+  in `apply-all.sh`. The backfill now reads a day an hour at a time. `tests/siri-archive.sh`
+  backfills a day through `ingest/backfill.sh`: without the change it read it in 1 query.

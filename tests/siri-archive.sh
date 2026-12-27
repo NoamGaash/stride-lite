@@ -2,9 +2,9 @@
 # The SIRI archive as Hasadna's CloudFront serves it: it cannot list, so an
 # hour is read as its sixty minute names, and a minute the requester missed is
 # a 404. Served here from a directory, with the CloudFront address in
-# ingest/backfill.sql and ingest/health.sql pointed at it. A backfilled hour
-# keeps the minutes that exist instead of failing on the ones that do not, and
-# the day listing names only files that exist.
+# ingest/backfill.sql and ingest/health.sql pointed at it. A backfilled day is
+# read an hour at a time, keeps the minutes that exist instead of failing on
+# the ones that do not, and the day listing names only files that exist.
 #
 #   CH_CLIENT="clickhouse client" tests/siri-archive.sh
 set -euo pipefail
@@ -39,11 +39,11 @@ CH_DB=$DB CH_CLIENT="$CH" PROJECTIONS=0 ./scripts/apply-schema.sh > /dev/null
 here < ingest/siri.sql | $CH --database "$DB" --multiquery
 q "SYSTEM STOP VIEW siri_ingest_current"; q "SYSTEM STOP VIEW siri_ingest_previous"
 
-# The hour, as ingest/backfill.sh names it.
-glob=$(sed -n 's/^glob=//p' ingest/backfill.sh)
-glob=$(year=2026 month=12 day=25 hour=10 eval "echo $glob")
-sed "s|__GLOB__|$glob|" ingest/backfill.sql | here | $CH --database "$DB" --multiquery ||
-  fail "an hour with missing minutes did not load"
+# The day, through ingest/backfill.sh, an hour at a time.
+mkdir "$W/ingest"; cp ingest/backfill.sh "$W/ingest/"; here < ingest/backfill.sql > "$W/ingest/backfill.sql"
+CH_DB=$DB CH_CLIENT="$CH" "$W/ingest/backfill.sh" 2026 12 25 > "$W/out" ||
+  fail "a day with missing minutes did not load: $(tail -3 "$W/out")"
+[ "$(grep -c '^backfilling' "$W/out")" = 24 ] || fail "read the day in $(grep -c '^backfilling' "$W/out") queries, want 24"
 got=$(q "SELECT arrayStringConcat(groupArray(siri_snapshot_id), ' ') FROM (SELECT siri_snapshot_id FROM siri_snapshot_seen FINAL ORDER BY 1)")
 [ "$got" = "2026/12/25/10/00 2026/12/25/10/01 2026/12/25/10/05" ] || fail "loaded '$got'"
 
