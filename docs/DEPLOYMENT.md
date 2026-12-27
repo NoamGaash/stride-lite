@@ -118,8 +118,11 @@ stateless Node process. `deploy/aws/main.tf` provisions exactly one.
 ### Day one
 
 Three ways to get 255 GiB onto the machine, and the question is not only what it costs us —
-reading `s3://openbus-stride-public` is billed to **Hasadna**, so two of the three spend
-somebody else's money.
+the public archives are **Hasadna's**, so two of the three spend somebody else's money. They
+are served through Hasadna's CloudFront, `open-bus-data.hasadna.org.il`, on a flat-rate plan;
+the bucket behind it refuses direct reads. The per-GB figures in this section price direct S3
+reads, which is what the day-one choice and the region were chosen on; what a read through the flat-rate
+plan costs Hasadna is not known here.
 
 Everything below is measured. The archive was measured by unsigned `LIST` on **2026-11-07**, so
 no object bytes were moved to measure it: **288,970,717,345 bytes (269.1 GiB) in 2,794,246
@@ -367,16 +370,20 @@ For the full 13.7-billion-row history instead of live data (~14 h on six throttl
 164 GiB):
 
 ```bash
-curl -O https://openbus-stride-public.s3.eu-west-1.amazonaws.com/stride_db.sql.zst
+u=https://open-bus-data.hasadna.org.il/stride_db.sql.zst
+for ((o = 0; o < 154630881726; o += 1 << 30)); do curl -sSf -r "$o-$((o + (1 << 30) - 1))" "$u"; done > stride_db.sql.zst
 ./scripts/load-from-dump.sh stride_db.sql.zst
 ```
+
+CloudFront refuses a response much over 50 GB, which is why the file comes down in 1 GiB
+ranges.
 
 Keeping the file is worth the 144 GiB locally, because a reload then costs nothing and reaches
 no network. Where it is not — a cloud volume that cannot hold both — the same script takes the
 URL and streams it, staging nothing:
 
 ```bash
-./scripts/load-from-dump.sh https://openbus-stride-public.s3.eu-west-1.amazonaws.com/stride_db.sql.zst
+./scripts/load-from-dump.sh https://open-bus-data.hasadna.org.il/stride_db.sql.zst
 ```
 
 **Please do not run either twice.** 154.63 GB comes out of a non-profit's bucket each time.

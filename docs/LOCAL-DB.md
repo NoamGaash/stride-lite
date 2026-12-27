@@ -38,10 +38,12 @@ export CH_DB=stride
 
 ## Route A — the full dump
 
-The production backup is public:
+The production backup is public. Hasadna serves it through CloudFront, which refuses a
+response much over 50 GB, so it comes down in ranges of 1 GiB:
 
 ```bash
-curl -O https://openbus-stride-public.s3.eu-west-1.amazonaws.com/stride_db.sql.zst
+u=https://open-bus-data.hasadna.org.il/stride_db.sql.zst
+for ((o = 0; o < 154630881726; o += 1 << 30)); do curl -sSf -r "$o-$((o + (1 << 30) - 1))" "$u"; done > stride_db.sql.zst
 ```
 
 154,630,881,726 bytes, `pg_dump -n public --no-privileges | zstd -19`.
@@ -149,17 +151,17 @@ out saves 19.33 GiB and changes nothing observable. All four are in
 
 ## Route B — one fixture day
 
-No dump. The raw SIRI snapshots are public and ClickHouse reads them from S3 directly, with
+No dump. The raw SIRI snapshots are public and ClickHouse reads them over HTTPS directly, with
 no application code in between:
 
 ```sql
 SELECT count()
-FROM s3('https://openbus-stride-public.s3.eu-west-1.amazonaws.com/stride-siri-requester/2026/05/20/08/{00..59}.br',
-        NOSIGN, 'JSONEachRow', 'response String');
+FROM url('https://open-bus-data.hasadna.org.il/stride-siri-requester/2026/05/20/08/{00..59}.br',
+         'JSONEachRow', 'response String');
 ```
 
-`NOSIGN` is not optional — without it ClickHouse refuses to use the server's credentials for
-a user query.
+The minutes are named rather than matched with `*`: the address cannot list a prefix, and a
+minute the requester missed is a 404 that `url()` skips.
 
 For a loaded fixture day, the org's own repo has the ingest macro:
 
