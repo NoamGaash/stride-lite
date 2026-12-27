@@ -424,7 +424,7 @@ jobs:
       - name: Node config follows the repository on every deploy
         working-directory: .
         run: deploy/aws/tests/install-node-config.sh
-      - name: The API's image is named for the unit, on a host with no /etc/stride-lite yet
+      - name: The API's image is named for the unit, on a host with no /etc/stride-lite yet, and earlier deploys' images go first
         working-directory: .
         run: deploy/aws/tests/pull-image.sh
       - name: The jobs run on their schedule, and the first load before the first catch-up
