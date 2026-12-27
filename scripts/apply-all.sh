@@ -27,7 +27,37 @@ if [ "$loaded" = 0 ]; then
   exit 0
 fi
 
+# The refreshes are stopped while the files apply. On a 1.5 GiB server, a
+# refresh digesting a backlog can take all of it, and DDL issued meanwhile fails
+# with MEMORY_LIMIT_EXCEEDED (a deploy on 2026-12-27, with four enrichment
+# inserts running after a four-day catch-up). SYSTEM STOP VIEW also cancels
+# a refresh in flight (measured on ClickHouse 26.10.2 and 27.1), so the memory
+# is free at once. CREATE OR REPLACE starts a view again, so the stop is
+# repeated after every file. Only the views stopped here are started at the
+# end, so a view somebody stopped on purpose stays stopped.
+paused=""
+pause() {
+  local v
+  for v in $($CH_CLIENT --query "
+      SELECT view FROM system.view_refreshes
+      WHERE database = '$CH_DB' AND status != 'Disabled' FORMAT TSV"); do
+    $CH_CLIENT --query "SYSTEM STOP VIEW \`$CH_DB\`.\`$v\`"
+    paused="$paused $v"
+  done
+}
+resume() {
+  local v
+  for v in $(tr ' ' '\n' <<< "$paused" | sort -u); do
+    $CH_CLIENT --query "SYSTEM START VIEW \`$CH_DB\`.\`$v\`" ||
+      echo "WARNING: could not start $v again" >&2
+  done
+}
+trap resume EXIT
+
+pause
 ./scripts/apply-schema.sh
+pause
 for f in siri enrich gtfs-link duration-history health; do
   $CH_CLIENT --database "$CH_DB" --multiquery < "ingest/$f.sql"
+  pause
 done

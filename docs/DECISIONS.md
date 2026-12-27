@@ -62,6 +62,7 @@ results as production.
 | **The first load's record lives in ClickHouse, not in a file** (2026-12-21) | A volume in Hasadna's cluster that exists only to hold a few lines about a database on another server |
 | **The ingest reads Hasadna's archive through its CloudFront, `open-bus-data.hasadna.org.il`, now that the bucket refuses direct reads; a proposal to Hasadna's repositories opens only with approval** (2026-12-27) | A node that has stopped taking in data |
 | **Nothing is run on the server by hand: what a deploy needs, the code does, through GitHub** (2026-12-27) | A gap filled by a command somebody has to remember |
+| **A deploy stops the refreshes while it applies** (2026-12-27) | A deploy that fails because the enrichment holds all the memory |
 | **GTFS loads well even on a day the Ministry's feed is broken**, read by streaming rather than through local files (2026-12-02) | A day that stops every later day behind it, and temporary files that outlive a failed run |
 
 ## What the agent interpreted, chose, or assumed
@@ -97,6 +98,7 @@ None of the following was requested. Each is a judgement call, and each could be
 | **The hourly catch-up also reads again every hour of the last 14 days that holds no snapshot** | The newest snapshot moves past a gap as soon as the live views work again, so a node that stayed up through a failed ingest is never caught up from it. An hour the requester never wrote costs its sixty 404s on every run | A requester outage long enough that the 404s matter |
 | **A deploy removes the API images of earlier deploys before pulling its own** | Each is about 400 MB compressed (measured on the arm64 image of 997c446, 2026-12-27), and the root volume is 20 GB. The running one stays until the restart, so a failed pull leaves the API as it was | — |
 | **A backfilled day is read an hour at a time** | At max_threads=2, a day of 2026-12-24 peaked at 646 MiB and an hour at 139 MiB (ClickHouse 26.10.3, 2026-12-27); the AWS node's ClickHouse has 1.5 GiB, shared with the enrichment. The cost is 24 queries a day instead of one | — |
+| **`apply-all.sh` stops each refreshable view by name, again after every file, and starts only the ones it stopped** | `SYSTEM STOP VIEW` cancels a refresh in flight, and `CREATE OR REPLACE` starts a view again (both measured on ClickHouse 26.10.2 and 27.1, 2026-12-27). `SYSTEM START VIEWS` would also start a view stopped on purpose. A cancelled refresh runs again from the start after the deploy | A file that runs a heavy refresh between creating a view and its own end |
 | **A retried first load stops an earlier `RESTORE` and starts over**, rather than waiting for it to finish | One history stage has one writer, and nothing says whether the earlier one was healthy. The cost is reading the backup again from the start | A restore cut off often enough that starting over never finishes |
 | **A deploy removes the node's units that the repository no longer has** | A unit deleted from `deploy/aws/node` would otherwise keep running on the node | — |
 | **A GTFS row broken across lines is joined back, not skipped** (`ingest/gtfs-stitch.awk`) | Skipping would drop the stop and every ride stop at it; joining keeps its code, coordinates and city, and production has the same coordinates for it. The joined name is the three fragments end to end | A rule for the name that matches production's, which is not known |
@@ -187,3 +189,9 @@ Measured, in a session, and reproducible by [docs/LOCAL-DB.md](LOCAL-DB.md):
   2026-12-24, reading the day in one query; the deploy of c3f43c6 then failed on the same limit
   in `apply-all.sh`. The backfill now reads a day an hour at a time. `tests/siri-archive.sh`
   backfills a day through `ingest/backfill.sh`: without the change it read it in 1 query.
+- The deploy of 503f2f3 on 2026-12-27 failed with `MEMORY_LIMIT_EXCEEDED` in `apply-all.sh`:
+  the catch-up had just loaded four days, and four enrichment inserts were digesting them.
+  `apply-all.sh` now stops the refreshes while it applies. `tests/apply-all-pause.sh` starts it
+  with a refresh running: without the change the refresh ran during all 10 file applies. Its
+  other two checks, that the refresh runs again and a view stopped on purpose stays stopped,
+  pass either way.
