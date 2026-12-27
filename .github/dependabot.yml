@@ -1,0 +1,21 @@
+# Weekly, one pull request per ecosystem, so updates arrive as a few reviewable
+# changes rather than a stream. CI is what decides whether each one is safe.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /api
+    schedule: { interval: weekly }
+    groups:
+      api: { patterns: ['*'] }
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: weekly }
+    # The ClickHouse client is copied from the server image, and the two must
+    # stay at the server's release (deploy/aws, hasadna-iac); it moves by hand.
+    ignore:
+      - dependency-name: clickhouse/clickhouse-server
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      actions: { patterns: ['*'] }

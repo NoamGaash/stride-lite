@@ -14,7 +14,9 @@ COPY --from=clickhouse /usr/bin/clickhouse /usr/local/bin/clickhouse
 
 WORKDIR /app
 COPY api/package.json api/package-lock.json api/
-RUN cd api && npm ci && npm cache clean --force
+# tsx is the one runtime dependency besides the client: the source runs as it
+# is, and the compiler, the types and the test runner stay out of the image.
+RUN cd api && npm ci --omit=dev && npm cache clean --force
 COPY api api
 COPY db db
 COPY ingest ingest
