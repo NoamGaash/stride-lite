@@ -61,6 +61,7 @@ results as production.
 | **How Hasadna's infrastructure works, and what moving to it takes, is written in `deploy/hasadna/README.md`** (2026-12-21) | Each session working it out again from their repositories |
 | **The first load's record lives in ClickHouse, not in a file** (2026-12-21) | A volume in Hasadna's cluster that exists only to hold a few lines about a database on another server |
 | **The ingest reads Hasadna's archive through its CloudFront, `open-bus-data.hasadna.org.il`, now that the bucket refuses direct reads; a proposal to Hasadna's repositories opens only with approval** (2026-12-27) | A node that has stopped taking in data |
+| **Nothing is run on the server by hand: what a deploy needs, the code does, through GitHub** (2026-12-27) | A gap filled by a command somebody has to remember |
 | **GTFS loads well even on a day the Ministry's feed is broken**, read by streaming rather than through local files (2026-12-02) | A day that stops every later day behind it, and temporary files that outlive a failed run |
 
 ## What the agent interpreted, chose, or assumed
@@ -93,6 +94,7 @@ None of the following was requested. Each is a judgement call, and each could be
 | **A backup leaves out `first_load` and `node_metrics`, and a restore replaces `schema_migrations` with the backup's and then migrates** | The first two describe the database they are in. `RESTORE` refuses a table with rows, and all three have rows a minute after the schema is applied; migrations recorded over empty tables have not run over the restored data | — |
 | **An hour of SIRI is read as its sixty minute names, and the day listing reads every file it names** | CloudFront cannot list a prefix, and with a missing file a 404, `url()` skips it. A query that asks only for `_path` is answered from the glob and names files that do not exist, so the listing filters on the content: about 50 MB a day | Hasadna serving a listing |
 | **The dump downloads in 1 GiB ranges** | CloudFront refuses a response much over 50 GB, and the dump is 154.6 GB | — |
+| **The hourly catch-up also reads again every hour of the last 14 days that holds no snapshot** | The newest snapshot moves past a gap as soon as the live views work again, so a node that stayed up through a failed ingest is never caught up from it. An hour the requester never wrote costs its sixty 404s on every run | A requester outage long enough that the 404s matter |
 | **A retried first load stops an earlier `RESTORE` and starts over**, rather than waiting for it to finish | One history stage has one writer, and nothing says whether the earlier one was healthy. The cost is reading the backup again from the start | A restore cut off often enough that starting over never finishes |
 | **A deploy removes the node's units that the repository no longer has** | A unit deleted from `deploy/aws/node` would otherwise keep running on the node | — |
 | **A GTFS row broken across lines is joined back, not skipped** (`ingest/gtfs-stitch.awk`) | Skipping would drop the stop and every ride stop at it; joining keeps its code, coordinates and city, and production has the same coordinates for it. The joined name is the three fragments end to end | A rule for the name that matches production's, which is not known |
@@ -171,3 +173,7 @@ Measured, in a session, and reproducible by [docs/LOCAL-DB.md](LOCAL-DB.md):
   and the 2026-12-26 GTFS zip read as before. `tests/siri-archive.sh` serves an hour with
   missing minutes from a directory; with the listing's content filter removed it fails. With
   `http_skip_not_found_url_for_globs` removed it passes, because 26.10 has it on by default.
+- Made the catch-up fill the 2026-12-23 to 2026-12-27 gap by itself, instead of a command run on
+  the node. `tests/catchup.sh` gives it 16 days with 11 empty hours and the running hour loaded:
+  on ClickHouse 26.10.3 on 2026-12-27 it asked for exactly those 11, and none once they were
+  filled. Without the change it asked for none.
