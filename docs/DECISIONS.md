@@ -229,3 +229,7 @@ Measured, in a session, and reproducible by [docs/LOCAL-DB.md](LOCAL-DB.md):
   days the catch-up had loaded. `siri_feed` now offers sixty pending snapshots at a time.
   `tests/enrich-batch.sh` lands 150: without the change `siri_feed` offered all 150. Its other
   checks, that `enrich-once.sh` types all 150 with ids one apart, were run only with the change.
+- On 2026-12-27 the upgrade check failed four times on pull requests opened minutes after a
+  merge (#95, #102, #103, twice each for the last two), on `not found` for main's image, which
+  its workflow had not yet published. It now builds main's image when the registry does not have
+  it. The fallback was not exercised on purpose: the evidence is those runs.

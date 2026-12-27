@@ -391,6 +391,14 @@ jobs:
         with:
           ref: ${{ env.HEAD_SHA }}
           path: head
+      # Main's image is published by its own workflow, minutes after a merge,
+      # and a pull request opened or pushed in those minutes finds nothing to
+      # pull: the bootstrap then fails on a commit it never touched. So when the
+      # registry does not have it yet, it is built here from the same commit.
+      - name: Main's image, from the registry or built
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$(git rev-parse HEAD)"
+          docker pull -q "$image" || docker build -t "$image" .
       - name: Bootstrap from main
         env:
           BRANCH: ${{ github.head_ref }}
