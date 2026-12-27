@@ -105,6 +105,7 @@ None of the following was requested. Each is a judgement call, and each could be
 | **An hour of SIRI is read as its sixty minute names, and the day listing reads every file it names** | CloudFront cannot list a prefix, and with a missing file a 404, `url()` skips it. A query that asks only for `_path` is answered from the glob and names files that do not exist, so the listing filters on the content: about 50 MB a day | Hasadna serving a listing |
 | **The dump downloads in 1 GiB ranges** | CloudFront refuses a response much over 50 GB, and the dump is 154.6 GB | — |
 | **The hourly catch-up also reads again every hour of the last 14 days that holds no snapshot** | The newest snapshot moves past a gap as soon as the live views work again, so a node that stayed up through a failed ingest is never caught up from it. An hour the requester never wrote costs its sixty 404s on every run | A requester outage long enough that the 404s matter |
+| **A deploy removes the API images of earlier deploys before pulling its own** | Each is about 400 MB compressed (measured on the arm64 image of 997c446, 2026-12-27), and the root volume is 20 GB. The running one stays until the restart, so a failed pull leaves the API as it was | — |
 | **A retried first load stops an earlier `RESTORE` and starts over**, rather than waiting for it to finish | One history stage has one writer, and nothing says whether the earlier one was healthy. The cost is reading the backup again from the start | A restore cut off often enough that starting over never finishes |
 | **A deploy removes the node's units that the repository no longer has** | A unit deleted from `deploy/aws/node` would otherwise keep running on the node | — |
 | **A GTFS row broken across lines is joined back, not skipped** (`ingest/gtfs-stitch.awk`) | Skipping would drop the stop and every ride stop at it; joining keeps its code, coordinates and city, and production has the same coordinates for it. The joined name is the three fragments end to end | A rule for the name that matches production's, which is not known |
@@ -203,3 +204,7 @@ Measured, in a session, and reproducible by [docs/LOCAL-DB.md](LOCAL-DB.md):
   the node. `tests/catchup.sh` gives it 16 days with 11 empty hours and the running hour loaded:
   on ClickHouse 26.10.3 on 2026-12-27 it asked for exactly those 11, and none once they were
   filled. Without the change it asked for none.
+- The deploy of 997c446 on 2026-12-27 failed with `no space left on device` while pulling the
+  API's image: every deploy had pulled one and none was ever removed. `pull-image.sh` now
+  removes the earlier ones first and prints the root volume's use to the deploy log. Its test
+  holds two old images, the running one and the new one: without the change it removed none.
