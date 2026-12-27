@@ -20,7 +20,7 @@
 -- ReplacingMergeTree(measured_at) on `day`, so re-measuring a day after a
 -- repair supersedes the old verdict instead of appending a second one.
 --
--- DDL only, like ingest/enrich.sql: enrich-once.sql measures the day it just
+-- DDL only, like ingest/enrich.sql: enrich-once.sh measures the day it just
 -- loaded, and the view below keeps the live tail current.
 --
 --   clickhouse client -d stride --multiquery < ingest/health.sql

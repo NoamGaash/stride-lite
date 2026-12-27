@@ -58,7 +58,7 @@ build() {
   read -r y m d <<<"${DAY//-/ }"
   CH_DB="$CH_DB" CH_CLIENT="$CH" ./ingest/gtfs.sh "$y" "$m" "$d"
   CH_DB="$CH_DB" CH_CLIENT="$CH" ./ingest/backfill.sh "$y" "$m" "$d" "$HOUR"
-  ch --param_day="$DAY" --multiquery --queries-file ingest/enrich-once.sql
+  CH_DB="$CH_DB" CH_CLIENT="$CH" ./ingest/enrich-once.sh "$DAY"
   cut
 }
 

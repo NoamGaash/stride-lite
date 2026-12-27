@@ -71,8 +71,8 @@ enrichment:
 
 From there the database keeps itself current: the feed lands in
 `siri_vehicle_location_raw` and six chained refreshable views derive the API's typed tables
-from it. After a backfill, run `ingest/enrich-once.sql` rather than waiting for the next
-refresh. **Backfill oldest hour first** — a ride's `scheduled_start_time` is taken from its
+from it. After a backfill, run `ingest/enrich-once.sh <day>` rather than waiting for the next
+refresh; it takes sixty snapshots at a time, as the refreshes do. **Backfill oldest hour first** — a ride's `scheduled_start_time` is taken from its
 earliest observation, so loading forwards gets the same answer the live loop would.
 
 One streaming pass: `split-tables.awk` routes each `COPY` block to a per-table FIFO and 16

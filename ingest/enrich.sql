@@ -32,7 +32,7 @@
 --    always by journey_ref, for the reason given under the ride step.
 --
 -- Each step is a plain view holding the SELECT, and a refreshable view that
--- appends it. `ingest/enrich-once.sql` runs the same bodies as INSERTs for a
+-- appends it. `ingest/enrich-steps.sql` runs the same bodies as INSERTs for a
 -- backfill, so the logic exists once.
 --
 -- Apply with:  clickhouse client --database stride --multiquery < ingest/enrich.sql
@@ -75,6 +75,40 @@ AS
 SELECT 1 AS marker, maxState(id) AS max_id
 FROM siri_vehicle_location;
 
+-- The snapshots already turned into typed rows, by their archive name.
+--
+-- A join and not `id IN (...)` inside the NOT IN that reads it: a set nested in
+-- a set makes index analysis throw NOT_IMPLEMENTED ("Cannot clone a plan
+-- holding a DelayedCreatingSets step"). ClickHouse catches it and answers
+-- anyway, but without the scalar bounds of siri_feed: measured, 15,961,150 rows
+-- read where the join form reads 80,697, for the same rows out.
+CREATE OR REPLACE VIEW siri_snapshot_done AS
+SELECT s.snapshot_id AS snapshot_id
+FROM siri_snapshot AS s
+INNER JOIN (SELECT siri_snapshot_id FROM siri_snapshot_enriched FINAL) AS e
+    ON e.siri_snapshot_id = s.id;
+
+-- The first and last of the oldest sixty pending snapshots that carry a
+-- location. Counted over the readings siri_feed keeps, so a snapshot with no
+-- coordinates at all, which never becomes typed rows, does not take a place
+-- in every batch.
+CREATE OR REPLACE VIEW siri_feed_batch AS
+SELECT
+    if(count() = 0, '9999', min(siri_snapshot_id)) AS pending_from,
+    if(count() = 0, '9999', max(siri_snapshot_id)) AS pending_to
+FROM (
+    SELECT DISTINCT siri_snapshot_id
+    FROM siri_vehicle_location_raw
+    WHERE vehicle_location_longitude != '' AND vehicle_location_latitude != ''
+      AND siri_snapshot_id NOT IN (SELECT snapshot_id FROM siri_snapshot_done)
+      AND siri_snapshot_id >= (
+          SELECT if(count() = 0, '9999', min(siri_snapshot_id))
+          FROM siri_snapshot_seen
+          WHERE siri_snapshot_id NOT IN (SELECT snapshot_id FROM siri_snapshot_done))
+    ORDER BY siri_snapshot_id
+    LIMIT 60
+);
+
 -- One parsing view, read by all six steps. It casts the feed's strings once
 -- and drops readings with no coordinates, which is what production does:
 -- measured, zero NULL locations in 432,143 production rows for an hour, against
@@ -102,32 +136,19 @@ WHERE vehicle_location_longitude != '' AND vehicle_location_latitude != ''
   -- each step, so a refresh costs what arrived since the last one instead of
   -- rereading the whole landing table. Without this a no-op refresh still took
   -- 2 m 33 s once the table held two hours of feed, and it would only grow.
-  --
-  -- The done set is a join and not `id IN (...)` inside the NOT IN: a set nested
-  -- in a set makes index analysis throw NOT_IMPLEMENTED ("Cannot clone a plan
-  -- holding a DelayedCreatingSets step"). ClickHouse catches it and answers
-  -- anyway, but without the scalar bound below: measured, 15,961,150 rows read
-  -- where the join form reads 80,697, for the same rows out.
-  AND siri_snapshot_id NOT IN (
-      SELECT s.snapshot_id FROM siri_snapshot AS s
-      INNER JOIN (SELECT siri_snapshot_id FROM siri_snapshot_enriched FINAL) AS e
-          ON e.siri_snapshot_id = s.id
-  )
+  AND siri_snapshot_id NOT IN (SELECT snapshot_id FROM siri_snapshot_done)
   -- The NOT IN alone does not prune: ClickHouse cannot use that nested set for
   -- the partition key and silently reads every part, which on the node was the
   -- whole landing table (a billion rows) on every step, every minute. A scalar
   -- lower bound is known before index analysis, and the partition key's minmax
   -- then skips every part older than the oldest pending snapshot. Nothing
   -- pending gives a bound above every id, so a no-op refresh reads nothing.
-  AND siri_snapshot_id >= (
-      SELECT if(count() = 0, '9999', min(siri_snapshot_id))
-      FROM siri_snapshot_seen
-      WHERE siri_snapshot_id NOT IN (
-          SELECT s.snapshot_id FROM siri_snapshot AS s
-          INNER JOIN (SELECT siri_snapshot_id FROM siri_snapshot_enriched FINAL) AS e
-              ON e.siri_snapshot_id = s.id
-      )
-  );
+  AND siri_snapshot_id >= (SELECT pending_from FROM siri_feed_batch)
+  -- And at most sixty pending snapshots, about an hour, per refresh. A catch-up
+  -- lands days at once, and reading them in one pass does not fit: on
+  -- 2026-12-27, after four days were backfilled, enrich_vehicle_location ran
+  -- out of the node's 1.5 GiB on every attempt for four hours.
+  AND siri_snapshot_id <= (SELECT pending_to FROM siri_feed_batch);
 
 -- The dimensions. Small enough that `NOT IN` over the whole table is a
 -- non-issue: 17.8k routes and 36.5k stops in production today.

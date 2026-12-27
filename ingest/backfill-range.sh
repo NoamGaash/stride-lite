@@ -12,7 +12,7 @@
 # dedup reads the landing table whole and the landing table is what grows.
 #
 # The landing rows are then KEPT. They are the only local copy of what was
-# downloaded, and enrich-once.sql reads nothing but them, so keeping them is
+# downloaded, and enrich-once.sh reads nothing but them, so keeping them is
 # what makes a repair local instead of a second download out of Hasadna's
 # bucket. DROP_LANDING=1 asks for the old behaviour; drop_month says why not to.
 #
@@ -95,7 +95,7 @@ stop_views() {
 }
 
 # The landing rows for a month are the only local copy of what was downloaded,
-# and enrich-once.sql reads nothing else — so while they are here, re-enriching
+# and enrich-once.sh reads nothing else — so while they are here, re-enriching
 # a day costs nothing and reaches no network. Dropping them turns any later
 # mistake into a second download from somebody else's bucket.
 #
@@ -152,7 +152,7 @@ while [ "$(date -u -d "$day" +%s)" -le "$end" ]; do
     # shellcheck disable=SC2046 # the date splits into the three arguments backfill.sh takes
     CH_DB="$CH_DB" CH_CLIENT="$CH" "$here/backfill.sh" $(date -u -d "$day" +'%Y %m %d')
     if [ "$ENRICH" = 1 ]; then
-      ch --multiquery --param_day="$day" < "$here/enrich-once.sql"
+      CH_DB="$CH_DB" CH_CLIENT="$CH" "$here/enrich-once.sh" "$day"
       # Checked here and not at the end of the range: the failure this guards
       # against duplicates a day at a time, and finding out after three weeks
       # of fetching means re-fetching three weeks.
