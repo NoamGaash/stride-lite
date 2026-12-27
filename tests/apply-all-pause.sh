@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # scripts/apply-all.sh on a database whose enrichment is busy: a refresh is
-# running when the deploy starts. No refresh runs while the files apply, the
+# running when the deploy starts, and the first query fails as if the memory
+# were full. No refresh runs while the files apply, the
 # ones that were running are running again after, and one stopped on purpose
 # stays stopped. A wrapper around the client records the probe's state each
 # time a file is applied.
@@ -15,8 +16,13 @@ q() { $CH --database "$DB" --query "$1" < /dev/null; }
 trap 'rm -rf "$W"; $CH --query "DROP DATABASE IF EXISTS $DB SYNC" < /dev/null' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
+# The first look at the refreshes fails, as every query does while the memory
+# is full.
 cat > "$W/client" <<WRAP
 #!/usr/bin/env bash
+case "\$*" in *"status != 'Disabled'"*)
+  [ -e "$W/failed" ] || { touch "$W/failed"; echo "MEMORY_LIMIT_EXCEEDED (simulated)" >&2; exit 241; }
+esac
 case "\$*" in *--multiquery*)
   $CH --query "SELECT view, status FROM system.view_refreshes
                WHERE database = '$DB' AND view = 'enrich_probe' FORMAT TSV" < /dev/null >> "$W/seen"
