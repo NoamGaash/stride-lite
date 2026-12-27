@@ -53,10 +53,10 @@ flowchart TB
     MOT --> REQ["open-bus-siri-requester<br/>runs in production today"]
     MOTG --> REQG["gtfs-etl-download-upload<br/>runs in production today"]
 
-    REQ --> S3S["s3://openbus-stride-public/stride-siri-requester/<br/>YYYY/MM/DD/HH/MM.br &middot; public, no credentials<br/><b>fresh</b>"]
-    REQG --> S3G["s3://openbus-stride-public/gtfs_archive/<br/>YYYY/MM/DD/israel-public-transportation.zip &middot; 170 MB a day<br/><b>fresh</b>"]
+    REQ --> S3S["open-bus-data.hasadna.org.il/stride-siri-requester/<br/>YYYY/MM/DD/HH/MM.br &middot; public, no credentials<br/><b>fresh</b>"]
+    REQG --> S3G["open-bus-data.hasadna.org.il/gtfs_archive/<br/>YYYY/MM/DD/israel-public-transportation.zip &middot; 170 MB a day<br/><b>fresh</b>"]
 
-    DUMP["s3://openbus-stride-public/stride_db.sql.zst<br/>pg_dump of production, 154 GB compressed<br/><b>stale: Last-Modified 2026-06-14</b>"]
+    DUMP["open-bus-data.hasadna.org.il/stride_db.sql.zst<br/>pg_dump of production, 154 GB compressed<br/><b>stale: Last-Modified 2026-06-14</b>"]
 
     subgraph CH["ClickHouse &mdash; one node, no scheduler, no Airflow"]
         direction TB
@@ -92,14 +92,15 @@ matters:
 
 - **The requester archives are live.** `stride-siri-requester/` gets a snapshot roughly every
   minute and `gtfs_archive/` a feed every day, both written by processes already running in
-  production, both public and readable with `NOSIGN`. This is what the continuous ingest reads.
+  production, both public through Hasadna's CloudFront at `open-bus-data.hasadna.org.il`, which serves
+  files and cannot list them. This is what the continuous ingest reads.
 - **The database backup is not live.** It is a one-time bootstrap for four years of history,
   and it stopped being written on 2026-06-14.
 
 | Layer | Technology | New code |
 | --- | --- | --- |
 | SIRI collection | the existing `open-bus-siri-requester`, unchanged | none |
-| SIRI ingest → raw table | ClickHouse `s3()` + refreshable materialized view | [`ingest/siri.sql`](../ingest/siri.sql) — 3 objects, no scheduler |
+| SIRI ingest → raw table | ClickHouse `url()` + refreshable materialized view | [`ingest/siri.sql`](../ingest/siri.sql) — 3 objects, no scheduler |
 | raw → the API's typed tables | 6 chained refreshable views, ordered by `DEPENDS ON` | [`ingest/enrich.sql`](../ingest/enrich.sql) |
 | GTFS daily refresh | shell: `clickhouse-client` reading the zip in S3, `gtfs-stitch.awk`, then SQL | [`ingest/gtfs.sh`](../ingest/gtfs.sh) + [`ingest/gtfs.sql`](../ingest/gtfs.sql) |
 | Scheduling | ClickHouse `REFRESH EVERY` | **none** |

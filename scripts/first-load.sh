@@ -49,7 +49,7 @@ cd "$(dirname "$0")/.."
 CH_DB=${CH_DB:-stride}
 CH=${CH_CLIENT:-clickhouse client}
 LOCK=${FIRST_LOAD_LOCK:-/var/lock/stride-catchup}
-DUMP_URL=${DUMP_URL:-https://openbus-stride-public.s3.eu-west-1.amazonaws.com/stride_db.sql.zst}
+DUMP_URL=${DUMP_URL:-https://open-bus-data.hasadna.org.il/stride_db.sql.zst}
 # Where our own copy of the built database is, if we have one. Empty means the
 # public rebuild, which is the path that needs no artefact from us and the path
 # that costs Hasadna 154.63 GB of egress.

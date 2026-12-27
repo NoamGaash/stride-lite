@@ -1,6 +1,7 @@
 # The views in ingest/siri.sql cover the running hour and the one before it,
 # which heals a missed refresh and not a week of downtime; ingest/catchup.sh
-# starts from the newest snapshot actually loaded and walks forward to today. At
+# starts from the newest snapshot actually loaded and walks forward to today,
+# then reads again any hour of the last 14 days that holds no snapshot. At
 # boot because that is when a gap exists, and hourly because an outage shorter
 # than a reboot still leaves one.
 #

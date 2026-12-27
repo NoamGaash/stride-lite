@@ -57,10 +57,10 @@ flowchart TB
     MOT --> REQ["open-bus-siri-requester<br/>runs in production today"]
     MOTG --> REQG["gtfs-etl-download-upload<br/>runs in production today"]
 
-    REQ --> S3S["s3://openbus-stride-public/stride-siri-requester/<br/>YYYY/MM/DD/HH/MM.br &middot; public, no credentials<br/><b>fresh</b>"]
-    REQG --> S3G["s3://openbus-stride-public/gtfs_archive/<br/>YYYY/MM/DD/israel-public-transportation.zip &middot; 170 MB a day<br/><b>fresh</b>"]
+    REQ --> S3S["open-bus-data.hasadna.org.il/stride-siri-requester/<br/>YYYY/MM/DD/HH/MM.br &middot; public, no credentials<br/><b>fresh</b>"]
+    REQG --> S3G["open-bus-data.hasadna.org.il/gtfs_archive/<br/>YYYY/MM/DD/israel-public-transportation.zip &middot; 170 MB a day<br/><b>fresh</b>"]
 
-    DUMP["s3://openbus-stride-public/stride_db.sql.zst<br/>pg_dump of production, 154 GB compressed<br/><b>stale: Last-Modified 2026-06-14</b>"]
+    DUMP["open-bus-data.hasadna.org.il/stride_db.sql.zst<br/>pg_dump of production, 154 GB compressed<br/><b>stale: Last-Modified 2026-06-14</b>"]
 
     subgraph CH["ClickHouse &mdash; one node, no scheduler, no Airflow"]
         direction TB
@@ -98,14 +98,15 @@ flowchart TB
 
 - **הארכיונים של ה-requesters חיים.** ל-`stride-siri-requester/` נכנס snapshot בקירוב כל דקה
   ול-`gtfs_archive/` פיד כל יום, שניהם נכתבים על ידי תהליכים שכבר רצים בפרודקשן, ושניהם
-  ציבוריים וניתנים לקריאה עם `NOSIGN`. זה מה שלופ ה-ingest הרציף קורא.
+  ציבוריים דרך ה-CloudFront של הסדנה ב-`open-bus-data.hasadna.org.il`, שמגיש קבצים ואינו
+  מאפשר לרשום אותם. זה מה שלופ ה-ingest הרציף קורא.
 - **הגיבוי של מסד הנתונים אינו חי.** הוא bootstrap חד-פעמי לארבע שנות היסטוריה, והוא הפסיק
   להיכתב ב-14/06/2026.
 
 | שכבה | טכנולוגיה | קוד חדש |
 | --- | --- | --- |
 | איסוף SIRI | ה-`open-bus-siri-requester` הקיים, ללא שינוי | אין |
-| ingest של SIRI → טבלה גולמית | ClickHouse `s3()` ועוד materialized view מתרענן | [`ingest/siri.sql`](../ingest/siri.sql) — 3 אובייקטים, בלי scheduler |
+| ingest של SIRI → טבלה גולמית | ClickHouse `url()` ועוד materialized view מתרענן | [`ingest/siri.sql`](../ingest/siri.sql) — 3 אובייקטים, בלי scheduler |
 | מהגולמי לטבלאות המוקלדות של ה-API | 6 views מתרעננים בשרשרת, מסודרים ב-`DEPENDS ON` | [`ingest/enrich.sql`](../ingest/enrich.sql) |
 | רענון יומי של GTFS | shell: ‏`clickhouse-client` שקורא את ה-zip ב-S3, ‏`gtfs-stitch.awk`, ואז SQL | [`ingest/gtfs.sh`](../ingest/gtfs.sh) ועוד [`ingest/gtfs.sql`](../ingest/gtfs.sql) |
 | תזמון | `REFRESH EVERY` של ClickHouse | **אין** |

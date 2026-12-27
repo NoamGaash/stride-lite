@@ -171,6 +171,16 @@ jobs:
       - name: Apply the per-day health table and its refresh
         run: ./clickhouse client --database stride --multiquery < ingest/health.sql
 
+      - name: A minute missing from the SIRI archive is skipped, and the day listing names only files that exist
+        env:
+          CH_CLIENT: ./clickhouse client
+        run: tests/siri-archive.sh
+
+      - name: Catch-up reads the empty hours of a gap the newest snapshot has moved past
+        env:
+          CH_CLIENT: ./clickhouse client
+        run: tests/catchup.sh
+
       - name: Expect the whole chain to be registered and healthy
         run: |
           n=$(./clickhouse client --query "SELECT count() FROM system.view_refreshes WHERE database='stride'")

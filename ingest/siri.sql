@@ -39,20 +39,23 @@ GROUP BY siri_snapshot_id;
 --    target's contents on every refresh, which on an append-only archive would
 --    delete all history once a minute.
 --
---    Two views and not one because the hour is a glob and S3 has no "last two
---    hours" pattern (a brace alternation across `/` does not work — it was
---    measured and it hangs). `current` picks up each new minute inside the
+--    The archive is read through Hasadna's CloudFront, which cannot list a
+--    prefix, so an hour is its sixty minute names. A minute the requester
+--    missed is a 404, and http_skip_not_found_url_for_globs passes over it
+--    instead of failing the hour.
+--
+--    Two views and not one because the hour is in the URL and a glob has no
+--    "last two hours" pattern. `current` picks up each new minute inside the
 --    running hour; `previous` closes the hour boundary and heals any gap left by
 --    a missed refresh or a restart. Both are idempotent, so overlap is free:
---    the WHERE clause makes a redundant pass read 60 file headers and write 0
---    rows.
+--    the WHERE clause makes a redundant pass write 0 rows.
 
 CREATE OR REPLACE MATERIALIZED VIEW siri_ingest_current
 REFRESH EVERY 1 MINUTE APPEND
 TO siri_vehicle_location_raw
 AS
 SELECT
-    replaceRegexpOne(_path, '^[^/]+/stride-siri-requester/(.*)\\.br$', '\\1') AS siri_snapshot_id,
+    replaceRegexpOne(_path, '^/stride-siri-requester/(.*)\\.br$', '\\1') AS siri_snapshot_id,
     parseDateTime32BestEffort(MonitoredStopVisit.RecordedAtTime) AS recorded_at_time,
     MonitoredStopVisit.MonitoredVehicleJourney.LineRef AS line_ref,
     MonitoredStopVisit.MonitoredVehicleJourney.FramedVehicleJourneyRef.DataFrameRef AS data_frame_ref,
@@ -67,16 +70,17 @@ SELECT
     MonitoredStopVisit.MonitoredVehicleJourney.MonitoredCall.StopPointRef AS stop_point_ref,
     MonitoredStopVisit.MonitoredVehicleJourney.MonitoredCall.Order AS stop_order,
     MonitoredStopVisit.MonitoredVehicleJourney.MonitoredCall.DistanceFromStop AS distance_from_stop
-FROM s3(
-    (SELECT concat('https://openbus-stride-public.s3.eu-west-1.amazonaws.com/stride-siri-requester/', formatDateTime(now(), '%Y/%m/%d/%H'), '/*.br')),
-    NOSIGN, JSONEachRow,
+FROM url(
+    (SELECT concat('https://open-bus-data.hasadna.org.il/stride-siri-requester/', formatDateTime(now(), '%Y/%m/%d/%H'), '/{00..59}.br')),
+    JSONEachRow,
     'Siri Tuple(ServiceDelivery Tuple(ResponseTimestamp String, StopMonitoringDelivery Array(Tuple(MonitoredStopVisit Array(Tuple(RecordedAtTime String, MonitoredVehicleJourney Tuple(LineRef String, FramedVehicleJourneyRef Tuple(DataFrameRef String, DatedVehicleJourneyRef String), OperatorRef String, OriginAimedDepartureTime String, VehicleLocation Tuple(Longitude String, Latitude String), Bearing String, Velocity String, VehicleRef String, MonitoredCall Tuple(StopPointRef String, Order String, DistanceFromStop String))))))))'
 )
 ARRAY JOIN Siri.ServiceDelivery.StopMonitoringDelivery AS StopMonitoringDelivery
 ARRAY JOIN StopMonitoringDelivery.MonitoredStopVisit AS MonitoredStopVisit
-WHERE replaceRegexpOne(_path, '^[^/]+/stride-siri-requester/(.*)\\.br$', '\\1')
+WHERE replaceRegexpOne(_path, '^/stride-siri-requester/(.*)\\.br$', '\\1')
       NOT IN (SELECT siri_snapshot_id FROM siri_snapshot_seen FINAL)
-SETTINGS input_format_skip_unknown_fields = 1, glob_expansion_max_elements = 9999999
+SETTINGS input_format_skip_unknown_fields = 1, glob_expansion_max_elements = 9999999,
+         http_skip_not_found_url_for_globs = 1
 ;
 
 CREATE OR REPLACE MATERIALIZED VIEW siri_ingest_previous
@@ -84,7 +88,7 @@ REFRESH EVERY 10 MINUTE APPEND
 TO siri_vehicle_location_raw
 AS
 SELECT
-    replaceRegexpOne(_path, '^[^/]+/stride-siri-requester/(.*)\\.br$', '\\1') AS siri_snapshot_id,
+    replaceRegexpOne(_path, '^/stride-siri-requester/(.*)\\.br$', '\\1') AS siri_snapshot_id,
     parseDateTime32BestEffort(MonitoredStopVisit.RecordedAtTime) AS recorded_at_time,
     MonitoredStopVisit.MonitoredVehicleJourney.LineRef AS line_ref,
     MonitoredStopVisit.MonitoredVehicleJourney.FramedVehicleJourneyRef.DataFrameRef AS data_frame_ref,
@@ -99,14 +103,15 @@ SELECT
     MonitoredStopVisit.MonitoredVehicleJourney.MonitoredCall.StopPointRef AS stop_point_ref,
     MonitoredStopVisit.MonitoredVehicleJourney.MonitoredCall.Order AS stop_order,
     MonitoredStopVisit.MonitoredVehicleJourney.MonitoredCall.DistanceFromStop AS distance_from_stop
-FROM s3(
-    (SELECT concat('https://openbus-stride-public.s3.eu-west-1.amazonaws.com/stride-siri-requester/', formatDateTime(now() - toIntervalHour(1), '%Y/%m/%d/%H'), '/*.br')),
-    NOSIGN, JSONEachRow,
+FROM url(
+    (SELECT concat('https://open-bus-data.hasadna.org.il/stride-siri-requester/', formatDateTime(now() - toIntervalHour(1), '%Y/%m/%d/%H'), '/{00..59}.br')),
+    JSONEachRow,
     'Siri Tuple(ServiceDelivery Tuple(ResponseTimestamp String, StopMonitoringDelivery Array(Tuple(MonitoredStopVisit Array(Tuple(RecordedAtTime String, MonitoredVehicleJourney Tuple(LineRef String, FramedVehicleJourneyRef Tuple(DataFrameRef String, DatedVehicleJourneyRef String), OperatorRef String, OriginAimedDepartureTime String, VehicleLocation Tuple(Longitude String, Latitude String), Bearing String, Velocity String, VehicleRef String, MonitoredCall Tuple(StopPointRef String, Order String, DistanceFromStop String))))))))'
 )
 ARRAY JOIN Siri.ServiceDelivery.StopMonitoringDelivery AS StopMonitoringDelivery
 ARRAY JOIN StopMonitoringDelivery.MonitoredStopVisit AS MonitoredStopVisit
-WHERE replaceRegexpOne(_path, '^[^/]+/stride-siri-requester/(.*)\\.br$', '\\1')
+WHERE replaceRegexpOne(_path, '^/stride-siri-requester/(.*)\\.br$', '\\1')
       NOT IN (SELECT siri_snapshot_id FROM siri_snapshot_seen FINAL)
-SETTINGS input_format_skip_unknown_fields = 1, glob_expansion_max_elements = 9999999
+SETTINGS input_format_skip_unknown_fields = 1, glob_expansion_max_elements = 9999999,
+         http_skip_not_found_url_for_globs = 1
 ;

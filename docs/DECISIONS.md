@@ -62,6 +62,8 @@ results as production.
 | **The first load's record lives in ClickHouse, not in a file** (2026-12-21) | A volume in Hasadna's cluster that exists only to hold a few lines about a database on another server |
 | **Every problem the review agent found in the first load at Hasadna is fixed, in one PR, and an Opus agent reviews it** (2026-12-22) | A first load there that loses days, or never finishes, with nobody watching it |
 | **Everything the Opus review found is fixed: the code, what the documents admit not knowing about Hasadna's infrastructure, and the tooling a standard project has** (2026-12-24) | A move whose unknowns are found out on the day |
+| **The ingest reads Hasadna's archive through its CloudFront, `open-bus-data.hasadna.org.il`, now that the bucket refuses direct reads; a proposal to Hasadna's repositories opens only with approval** (2026-12-27) | A node that has stopped taking in data |
+| **Nothing is run on the server by hand: what a deploy needs, the code does, through GitHub** (2026-12-27) | A gap filled by a command somebody has to remember |
 | **GTFS loads well even on a day the Ministry's feed is broken**, read by streaming rather than through local files (2026-12-02) | A day that stops every later day behind it, and temporary files that outlive a failed run |
 
 ## What the agent interpreted, chose, or assumed
@@ -100,6 +102,9 @@ None of the following was requested. Each is a judgement call, and each could be
 | **CI lints with `shellcheck -S warning` and `actionlint`, and Dependabot proposes updates weekly except for ClickHouse** | Nearly all the logic is bash. ClickHouse's client is copied from the server image, and the two must stay at the server's release, so it moves by hand | — |
 | **A GTFS day counts as loaded once `backfill_progress` records it, and migration 005 records every day that already has routes** | A load cut off between the routes and the rides otherwise reads as complete and is never fetched again. The migration cannot tell such a day from a whole one, so it keeps today's reading of them | A day found loaded in part on a node that ran before this |
 | **Projections are built last, after the publish** | Filling one rewrites every part of its table, and the published copy is smaller without them. The cost: the endpoints they serve are slow until the stage ends | A build long enough that serving without them matters more than the copy's size |
+| **An hour of SIRI is read as its sixty minute names, and the day listing reads every file it names** | CloudFront cannot list a prefix, and with a missing file a 404, `url()` skips it. A query that asks only for `_path` is answered from the glob and names files that do not exist, so the listing filters on the content: about 50 MB a day | Hasadna serving a listing |
+| **The dump downloads in 1 GiB ranges** | CloudFront refuses a response much over 50 GB, and the dump is 154.6 GB | — |
+| **The hourly catch-up also reads again every hour of the last 14 days that holds no snapshot** | The newest snapshot moves past a gap as soon as the live views work again, so a node that stayed up through a failed ingest is never caught up from it. An hour the requester never wrote costs its sixty 404s on every run | A requester outage long enough that the 404s matter |
 | **A retried first load stops an earlier `RESTORE` and starts over**, rather than waiting for it to finish | One history stage has one writer, and nothing says whether the earlier one was healthy. The cost is reading the backup again from the start | A restore cut off often enough that starting over never finishes |
 | **A deploy removes the node's units that the repository no longer has** | A unit deleted from `deploy/aws/node` would otherwise keep running on the node | — |
 | **A GTFS row broken across lines is joined back, not skipped** (`ingest/gtfs-stitch.awk`) | Skipping would drop the stop and every ride stop at it; joining keeps its code, coordinates and city, and production has the same coordinates for it. The joined name is the three fragments end to end | A rule for the name that matches production's, which is not known |
@@ -184,3 +189,17 @@ Measured, in a session, and reproducible by [docs/LOCAL-DB.md](LOCAL-DB.md):
   the ClickHouse password was on a command line. Each fix was reverted alone and its test run, on
   ClickHouse 26.11.1 on 2026-12-24 against a local S3, and each failed. Read the published
   backup's manifest on 2026-12-24: its database is `stride` and it was taken on 2026-11-10.
+- Found production's ingest stopped since 2026-12-23 09:57: Hasadna closed `openbus-stride-public`
+  to direct reads and serves it through CloudFront, where a missing file answered 403 and failed
+  the whole hour. Proposed [hasadna-iac#7](https://github.com/hasadna/hasadna-iac/pull/7), merged
+  on 2026-12-27, after which a missing key answers 404. Moved the ingest, the backfill, the day
+  listing, the GTFS archive and the dump to the new address. Checked on 2026-12-27 with
+  ClickHouse 26.10.3 against the live address: 2026-12-25 10:00 to 10:59 loaded 59 files of 60,
+  the running hour loaded as it arrived, the listing of 2026-12-25 named 1,430 files of 1,440,
+  and the 2026-12-26 GTFS zip read as before. `tests/siri-archive.sh` serves an hour with
+  missing minutes from a directory; with the listing's content filter removed it fails. With
+  `http_skip_not_found_url_for_globs` removed it passes, because 26.10 has it on by default.
+- Made the catch-up fill the 2026-12-23 to 2026-12-27 gap by itself, instead of a command run on
+  the node. `tests/catchup.sh` gives it 16 days with 11 empty hours and the running hour loaded:
+  on ClickHouse 26.10.3 on 2026-12-27 it asked for exactly those 11, and none once they were
+  filled. Without the change it asked for none.

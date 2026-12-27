@@ -35,7 +35,9 @@ provider "aws" {
 # (AWSDataTransfer offer file, fetched 2026-11-07): eu-west-1 to another AWS
 # region is $0.02/GB, to the internet $0.09/GB, and the AmazonS3 eu-west-1 offer
 # file carries no same-region transfer line at all, so a reader in eu-west-1
-# costs the owner nothing but requests ($0.0004 per 1,000 GETs).
+# costs the owner nothing but requests ($0.0004 per 1,000 GETs). These price
+# direct S3 reads, which the region was chosen on; the node now reads through
+# Hasadna's CloudFront, open-bus-data.hasadna.org.il, on a flat-rate plan.
 #
 # Measured by unsigned LIST on 2026-11-07, so no object bytes were moved to
 # measure it: the whole SIRI archive is 288,970,717,345 bytes (269.1 GiB) in
@@ -228,8 +230,8 @@ resource "aws_security_group" "api" {
   }
 }
 
-# ClickHouse reads the public archive with NOSIGN, so the database needs no S3
-# credentials at all. The role is for SSM access, and for the SIRI requester's
+# ClickHouse reads the public archive through Hasadna's CloudFront, so the
+# database needs no S3 credentials for it. The role is for SSM access, and for the SIRI requester's
 # writes (deploy/aws/requester.tf).
 resource "aws_iam_role" "instance" {
   name = "stride-lite-instance"
@@ -362,7 +364,7 @@ resource "aws_iam_role_policy" "backup" {
 }
 
 # For the backup, the instance's own permission is one action on one role: the
-# public archive it reads with NOSIGN and needs nothing for.
+# public archive it reads over HTTPS and needs nothing for.
 resource "aws_iam_role_policy" "instance_assume_backup" {
   count = var.backup_bucket_enabled ? 1 : 0
   name  = "stride-lite-assume-backup"
