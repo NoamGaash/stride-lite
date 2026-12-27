@@ -366,8 +366,6 @@ jobs:
         with:
           ref: ${{ env.HEAD_SHA }}
           path: head
-      - name: The branch's image, as pull-image.sh will look for it
-        run: docker build -t "ghcr.io/${GITHUB_REPOSITORY,,}:$HEAD_SHA" head
       - name: Bootstrap from main
         env:
           BRANCH: ${{ github.head_ref }}
@@ -380,6 +378,10 @@ jobs:
             AWS_ACCESS_KEY_ID=AKIABOOTSTRAPTEST001 AWS_SECRET_ACCESS_KEY=bootstrap-test-secret \
             bash deploy/aws/bin/bootstrap-node.sh
           for _ in $(seq 30); do curl -fsS http://127.0.0.1/healthz && break; sleep 2; done
+      # After the bootstrap, as the registry would have it: main's pull-image.sh
+      # removes every image of this repository but its own and the running one.
+      - name: The branch's image, as pull-image.sh will look for it
+        run: docker build -t "ghcr.io/${GITHUB_REPOSITORY,,}:$HEAD_SHA" head
       - name: Deploy this branch over it
         env:
           BRANCH: ${{ github.head_ref }}
