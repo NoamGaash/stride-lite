@@ -105,11 +105,24 @@ for t in $tables; do
 done
 
 echo "load started $(date -Is) — $(echo "$tables" | wc -w) tables"
+# CloudFront refuses a response much over 50 GB, and the dump is larger, so it
+# comes down in ranges of 1 GiB, one after another into the same pipe.
+# Deliberately no --retry: a retried range starts again from its first byte,
+# and the bytes of the failed attempt are already down the pipe and inside
+# zstd. A retry would not heal the stream, it would corrupt it.
+# A server that ignores ranges answers the probe with the whole file, which
+# --max-filesize stops at the headers; the file then comes down in one piece.
+fetch() {
+  local size off step=${RANGE_BYTES:-$((1 << 30))}
+  size=$(curl -sL --max-filesize 1 -r 0-0 -D - -o /dev/null "$1" |
+         tr -d '\r' | sed -n 's|^content-range: bytes 0-0/||Ip') || true
+  [ -n "$size" ] || { curl -sSfL "$1"; return; }
+  for ((off = 0; off < size; off += step)); do
+    curl -sSfL -r "$off-$((off + step - 1))" "$1"
+  done
+}
 case $SRC in
-  # Deliberately no --retry: without -C - curl restarts a failed transfer from
-  # byte zero, and the first attempt's bytes are already down the pipe and
-  # inside zstd. A retry here would not heal the stream, it would corrupt it.
-  http://*|https://*) curl -sSfL "$SRC" ;;
+  http://*|https://*) fetch "$SRC" ;;
   -)                  cat ;;
   *)                  cat -- "$SRC" ;;
 esac | zstd -dc | "$(command -v mawk || command -v awk)" -f "$(dirname "$0")/split-tables.awk"

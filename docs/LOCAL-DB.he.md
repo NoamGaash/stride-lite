@@ -37,10 +37,12 @@ export CH_DB=stride
 
 ## מסלול א' — הדאמפ המלא
 
-הגיבוי של הפרודקשן ציבורי:
+הגיבוי של הפרודקשן ציבורי. הסדנה מגישה אותו דרך CloudFront, שמסרב לתשובה של יותר מכ-50 GB,
+ולכן הוא יורד בחתיכות של 1 GiB:
 
 ```bash
-curl -O https://openbus-stride-public.s3.eu-west-1.amazonaws.com/stride_db.sql.zst
+u=https://open-bus-data.hasadna.org.il/stride_db.sql.zst
+for ((o = 0; o < 154630881726; o += 1 << 30)); do curl -sSf -r "$o-$((o + (1 << 30) - 1))" "$u"; done > stride_db.sql.zst
 ```
 
 154,630,881,726 בתים, `pg_dump -n public --no-privileges | zstd -19`.
@@ -143,16 +145,17 @@ granules מתוך 328,980. אינדקס דילוג `bloom_filter` הוא הכל�
 
 ## מסלול ב' — יום fixture אחד
 
-בלי דאמפ. ה-snapshots הגולמיים של SIRI ציבוריים ו-ClickHouse קורא אותם מ-S3 ישירות, בלי שום
+בלי דאמפ. ה-snapshots הגולמיים של SIRI ציבוריים ו-ClickHouse קורא אותם ב-HTTPS ישירות, בלי שום
 קוד אפליקטיבי באמצע:
 
 ```sql
 SELECT count()
-FROM s3('https://openbus-stride-public.s3.eu-west-1.amazonaws.com/stride-siri-requester/2026/05/20/08/{00..59}.br',
-        NOSIGN, 'JSONEachRow', 'response String');
+FROM url('https://open-bus-data.hasadna.org.il/stride-siri-requester/2026/05/20/08/{00..59}.br',
+         'JSONEachRow', 'response String');
 ```
 
-`NOSIGN` אינו אופציונלי — בלעדיו ClickHouse מסרב להשתמש ב-credentials של השרת לשאילתת משתמש.
+הדקות נכתבות בשמן ולא בתבנית `*`: הכתובת אינה מאפשרת רשימה של תיקייה, ודקה שה-requester
+פספס מחזירה 404, ש-`url()` מדלג עליו.
 
 ליום fixture טעון, לריפו של הסדנה עצמה יש את מאקרו ה-ingest:
 

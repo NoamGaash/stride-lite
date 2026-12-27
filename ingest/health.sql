@@ -49,20 +49,24 @@ SELECT toDate(parseDateTime(substring(siri_snapshot_id, 1, 10), '%Y/%m/%d')) AS 
 FROM siri_snapshot_seen
 GROUP BY day;
 
--- Lists the newest measured day not listed yet, one day per run. Format One
--- reads no file: a day costs two S3 LIST requests and no download. With
--- nothing left to list, the prefix matches no key.
+-- Lists the newest measured day not listed yet, one day per run. CloudFront
+-- cannot list a prefix, so the day is its 1,440 minute names and a file exists
+-- if a GET returns it: about 50 MB, still compressed. The WHERE is what makes
+-- it a read: a query that only asks for _path is answered from the glob, and
+-- names a file for every minute whether it exists or not. With nothing left to
+-- list, the one name asked for is a 404, skipped.
 CREATE OR REPLACE MATERIALIZED VIEW siri_snapshot_listing
 REFRESH EVERY 5 MINUTE
 APPEND TO siri_snapshot_listed AS
-SELECT DISTINCT replaceRegexpOne(_path, '^[^/]+/stride-siri-requester/(.*)\\.br$', '\\1') AS siri_snapshot_id
-FROM s3(
-    (SELECT concat('https://openbus-stride-public.s3.eu-west-1.amazonaws.com/stride-siri-requester/',
-                   ifNull(formatDateTime(maxOrNull(day), '%Y/%m/%d'), 'none'), '/*/*.br')
+SELECT DISTINCT replaceRegexpOne(_path, '^/stride-siri-requester/(.*)\\.br$', '\\1') AS siri_snapshot_id
+FROM url(
+    (SELECT concat('https://open-bus-data.hasadna.org.il/stride-siri-requester/',
+                   ifNull(formatDateTime(maxOrNull(day), '%Y/%m/%d') || '/{00..23}/{00..59}', '{none}'), '.br')
      FROM ingest_day_health FINAL
      WHERE snapshots > 0 AND day NOT IN (SELECT day FROM siri_snapshot_listed_by_day)),
-    NOSIGN, One)
-SETTINGS glob_expansion_max_elements = 9999999;
+    RawBLOB, 'raw_blob String', 'none')
+WHERE raw_blob != ''
+SETTINGS glob_expansion_max_elements = 9999999, http_skip_not_found_url_for_globs = 1;
 
 CREATE OR REPLACE VIEW ingest_day_health_src AS
 SELECT

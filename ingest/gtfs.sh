@@ -33,7 +33,7 @@ cd "$(dirname "$0")/.."
 CH_DB=${CH_DB:-stride}
 CH=${CH_CLIENT:-clickhouse client}
 MAX_DAYS=${MAX_DAYS:-40}
-ARCHIVE=${GTFS_ARCHIVE:-https://openbus-stride-public.s3.eu-west-1.amazonaws.com/gtfs_archive}
+ARCHIVE=${GTFS_ARCHIVE:-https://open-bus-data.hasadna.org.il/gtfs_archive}
 
 load_day() {
   local year=$1 month=$2 day=$3
