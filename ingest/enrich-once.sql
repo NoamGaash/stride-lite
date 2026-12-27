@@ -1,23 +1,11 @@
--- Runs the enrichment once, over whatever is in siri_vehicle_location_raw.
---
--- Same six SELECT bodies as the refreshable chain in ingest/enrich.sql, which
--- defines them as views; this file only decides when they run. Use it after a
--- backfill, or to catch up without waiting for the next refresh.
---
--- Order matters for the same reason DEPENDS ON does in enrich.sql: each step
--- reads the ids the previous one assigned.
+-- What a day of enrichment ends with, once ingest/enrich-steps.sql has
+-- turned its snapshots into typed rows: the day's ride durations and its
+-- health. Run both through ingest/enrich-once.sh.
 --
 --   clickhouse client --database stride --multiquery \
 --     --param_day=2026-06-02 < ingest/enrich-once.sql
 
-INSERT INTO siri_route SELECT * FROM enrich_route_src;
-INSERT INTO siri_stop SELECT * FROM enrich_stop_src;
-INSERT INTO siri_snapshot SELECT * FROM enrich_snapshot_src;
-INSERT INTO siri_ride SELECT * FROM enrich_ride_src;
-INSERT INTO siri_ride_stop SELECT * FROM enrich_ride_stop_src;
-INSERT INTO siri_vehicle_location SELECT * FROM enrich_vehicle_location_src;
-
--- The durations of the day just loaded. Unlike the six above, this one needs to
+-- The durations of the day just loaded. Unlike the six steps, this one needs to
 -- be told which day: see the comment on enrich_duration_src for why the landing
 -- table cannot say. The caller passes the day; backfill-range.sh does.
 --
@@ -32,5 +20,5 @@ SELECT * FROM enrich_duration_src(
     settled_before = toDateTime({day:Date}) + INTERVAL 24 HOUR);
 
 -- What the day turned out to be worth, recorded where the API can serve it.
--- Last, so it measures the rows the six steps above just wrote.
+-- Last, so it measures the rows the six steps just wrote.
 INSERT INTO ingest_day_health SELECT * FROM ingest_day_health_src(day = {day:Date});

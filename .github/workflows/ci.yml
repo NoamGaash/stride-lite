@@ -163,7 +163,7 @@ jobs:
             ./clickhouse client --database stride --multiquery < "ingest/$f.sql"
           done
 
-      # ingest/enrich-once.sql ends by writing ingest_day_health from
+      # ingest/enrich-once.sh ends by writing ingest_day_health from
       # ingest_day_health_src, which this file creates, so the step below that
       # runs enrich-once fails with UNKNOWN_FUNCTION without it. deploy/aws/bootstrap.sh
       # installs it through scripts/first-load.sh and deploy/aws/bin/deploy.sh applies it
@@ -180,6 +180,11 @@ jobs:
         env:
           CH_CLIENT: ./clickhouse client
         run: tests/catchup.sh
+
+      - name: The enrichment takes sixty pending snapshots at a time, and enrich-once repeats it until none is left
+        env:
+          CH_CLIENT: ./clickhouse client
+        run: tests/enrich-batch.sh
 
       - name: A deploy stops the refreshes while it applies, and starts again only the ones it stopped
         env:
@@ -295,8 +300,7 @@ jobs:
           ./clickhouse client --query "SYSTEM STOP VIEW stride.siri_ingest_previous"
           ./clickhouse client --query "TRUNCATE TABLE stride.siri_vehicle_location_raw"
           ./clickhouse client --query "TRUNCATE TABLE stride.siri_vehicle_location"
-          ./clickhouse client --database stride --multiquery \
-            --param_day="$(date -u +%F)" < ingest/enrich-once.sql
+          CH_CLIENT="./clickhouse client" ingest/enrich-once.sh "$(date -u +%F)"
           n=$(./clickhouse client --query "SELECT count() FROM stride.siri_vehicle_location")
           test "$n" = 0 || { echo "enrichment invented $n rows from an empty feed"; exit 1; }
 
