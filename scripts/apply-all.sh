@@ -17,19 +17,31 @@ export CH_CLIENT=${CH_CLIENT:-clickhouse client}
 
 ./scripts/wait-for-clickhouse.sh
 
+# A busy server can have its memory full, and then every query fails until
+# ClickHouse stops the largest one; so the ones below that look and stop are
+# tried again for up to a minute.
+retry() {
+  local i
+  for i in 1 2 3 4 5 6; do
+    "$@" && return 0
+    [ "$i" = 6 ] || sleep 10
+  done
+  return 1
+}
+
 done_stage() {
-  $CH_CLIENT --query "SELECT argMax(status, at) = 'done' FROM \`$CH_DB\`.first_load WHERE stage = '$1'"
+  retry $CH_CLIENT --query "SELECT argMax(status, at) = 'done' FROM \`$CH_DB\`.first_load WHERE stage = '$1'"
 }
 
 # The first load's own record, where there is one. A restore brings the
 # enrichment's views with it, so while it runs they are registered and say
 # nothing about whether the load is done. A database with no record was loaded
 # some other way (./up.sh), and its views are all there is to go by.
-if [ "$($CH_CLIENT --query "EXISTS TABLE \`$CH_DB\`.first_load")" = 1 ]; then
+if [ "$(retry $CH_CLIENT --query "EXISTS TABLE \`$CH_DB\`.first_load")" = 1 ]; then
   chain=$(done_stage live)
   projections=$([ "$(done_stage publish)" = 1 ] || [ "$(done_stage projections)" = 1 ] && echo 1 || echo 0)
 else
-  chain=$($CH_CLIENT --query "
+  chain=$(retry $CH_CLIENT --query "
     SELECT count() > 0 FROM system.view_refreshes
     WHERE database = '$CH_DB' AND startsWith(view, 'enrich_')")
   projections=$chain
@@ -51,18 +63,29 @@ fi
 # end, so a view somebody stopped on purpose stays stopped.
 paused=""
 pause() {
-  local v
-  for v in $($CH_CLIENT --query "
-      SELECT view FROM system.view_refreshes
-      WHERE database = '$CH_DB' AND status != 'Disabled' FORMAT TSV"); do
-    $CH_CLIENT --query "SYSTEM STOP VIEW \`$CH_DB\`.\`$v\`"
+  local views v
+  views=$(retry $CH_CLIENT --query "
+    SELECT view FROM system.view_refreshes
+    WHERE database = '$CH_DB' AND status != 'Disabled' FORMAT TSV")
+  for v in $views; do
+    retry $CH_CLIENT --query "SYSTEM STOP VIEW \`$CH_DB\`.\`$v\`"
     paused="$paused $v"
   done
+  # A cancelled refresh takes a moment to stop.
+  local i
+  for i in $(seq 60); do
+    [ "$(retry $CH_CLIENT --query "
+      SELECT count() FROM system.view_refreshes
+      WHERE database = '$CH_DB' AND status = 'Running'")" = 0 ] && return 0
+    sleep 1
+  done
+  echo "a cancelled refresh is still running after a minute" >&2
+  return 1
 }
 resume() {
   local v
   for v in $(tr ' ' '\n' <<< "$paused" | sort -u); do
-    $CH_CLIENT --query "SYSTEM START VIEW \`$CH_DB\`.\`$v\`" ||
+    retry $CH_CLIENT --query "SYSTEM START VIEW \`$CH_DB\`.\`$v\`" ||
       echo "WARNING: could not start $v again" >&2
   done
 }
