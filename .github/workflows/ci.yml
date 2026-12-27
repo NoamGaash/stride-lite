@@ -165,6 +165,11 @@ jobs:
           CH_CLIENT: ./clickhouse client
         run: tests/catchup.sh
 
+      - name: A deploy stops the refreshes while it applies, and starts again only the ones it stopped
+        env:
+          CH_CLIENT: ./clickhouse client
+        run: tests/apply-all-pause.sh
+
       - name: Expect the whole chain to be registered and healthy
         run: |
           n=$(./clickhouse client --query "SELECT count() FROM system.view_refreshes WHERE database='stride'")
