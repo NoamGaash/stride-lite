@@ -160,6 +160,11 @@ jobs:
           CH_CLIENT: ./clickhouse client
         run: tests/siri-archive.sh
 
+      - name: Catch-up reads the empty hours of a gap the newest snapshot has moved past
+        env:
+          CH_CLIENT: ./clickhouse client
+        run: tests/catchup.sh
+
       - name: Expect the whole chain to be registered and healthy
         run: |
           n=$(./clickhouse client --query "SELECT count() FROM system.view_refreshes WHERE database='stride'")

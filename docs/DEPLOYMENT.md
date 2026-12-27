@@ -234,7 +234,10 @@ The reason is that the Python requesters — `open-bus-siri-requester` and the G
 are untouched by this work and keep writing to `s3://openbus-stride-public` whatever happens
 here. S3 is the durable layer. **Everything in ClickHouse is derived**, and both loaders are
 idempotent by date and by snapshot, so a node that has been dark for a week catches up by
-reading forward: 41 minutes for the SIRI gap, 35 seconds per missed GTFS day.
+reading forward: 41 minutes for the SIRI gap, 35 seconds per missed GTFS day. A node that
+stayed up while its ingest failed is the other case: the live views load the running hour as
+soon as they work again, so the hourly catch-up also reads again every hour of the last 14 days
+that holds no snapshot.
 
 So the database on this instance is a **cache, not a system of record**, and this module
 deliberately contains:
