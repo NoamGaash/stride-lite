@@ -99,11 +99,11 @@ Not measured, and an estimate at best until it has run there:
 
 What only Hasadna can answer:
 
-- Is `172.16.0.17` free on the internal network? The rke2 nodes get their internal addresses from
-  Kamatera, not from the code (`rke2.tf`), so the addresses in the repository are not all that is
-  taken.
-- Do pods reach `172.16.0.17` from a `172.16.0.0/16` address? The firewall and the ClickHouse users
-  admit that range. If pods leave with a pod-network address, both need that range too.
+- Is `172.16.1.16` free on the internal network? The network is a `/23`, and its rke2 nodes have
+  addresses in `172.16.0.x` that Kamatera assigned (hasadna-iac `docs/canal.md`: controlplane1 is
+  `172.16.0.17`). Nothing is known to use `172.16.1.x`, which is not the same as knowing it is free.
+- Do pods reach `172.16.1.16` from a `172.16.0.0/23` address? The firewall and the ClickHouse users
+  admit that range. `docs/canal.md` keeps masquerade on, which suggests the node's address. If pods leave with a pod-network address, both need that range too.
 - Is the data disk `/dev/sdb`? The rke2 nodes' Ceph disks are named that way (`rke2.tf`). If it is
   not, the provisioning stops without formatting anything.
 - Is installing ClickHouse with Terraform's `remote-exec` acceptable?
