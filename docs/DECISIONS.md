@@ -66,6 +66,7 @@ results as production.
 | **Nothing is run on the server by hand: what a deploy needs, the code does, through GitHub** (2026-12-27) | A gap filled by a command somebody has to remember |
 | **A deploy stops the refreshes while it applies** (2026-12-27) | A deploy that fails because the enrichment holds all the memory |
 | **The enrichment catches up after a gap by itself, however long the gap** (2026-12-27) | Locations that stop reaching the API while the landing table fills |
+| **The enrichment fits in the memory it has, without raising the cap, by running its steps one after another on small batches** (2026-12-28) | A machine bought bigger to hold a list that grows with the history |
 | **GTFS loads well even on a day the Ministry's feed is broken**, read by streaming rather than through local files (2026-12-02) | A day that stops every later day behind it, and temporary files that outlive a failed run |
 
 ## What the agent interpreted, chose, or assumed
@@ -110,6 +111,7 @@ None of the following was requested. Each is a judgement call, and each could be
 | **A deploy removes the API images of earlier deploys before pulling its own** | Each is about 400 MB compressed (measured on the arm64 image of 997c446, 2026-12-27), and the root volume is 20 GB. The running one stays until the restart, so a failed pull leaves the API as it was | — |
 | **A backfilled day is read an hour at a time** | At max_threads=2, a day of 2026-12-24 peaked at 646 MiB and an hour at 139 MiB (ClickHouse 26.10.3, 2026-12-27); the AWS node's ClickHouse has 1.5 GiB, shared with the enrichment. The cost is 24 queries a day instead of one | — |
 | **A refresh of the enrichment takes the oldest sixty pending snapshots, about an hour; `ingest/enrich-once.sh` repeats the steps until none is left** | After a four-day catch-up on 2026-12-27, `enrich_vehicle_location` read all of it in one insert and ran out of the node's 1.5 GiB on every attempt from 09:25 to past 13:30. Counted over readings with coordinates, so a snapshot that never becomes typed rows does not hold a place. Ids stay `max(id)+row_number()` within each batch. The cost is about one batch per chain cycle, so four days take hours | A batch of sixty that itself does not fit |
+| **The six enrichment steps form one line of DEPENDS ON, and the list of typed snapshots each reads starts at the oldest snapshot in the landing table** | Measured on 2026-12-28 on a local copy shaped like production (2.1M snapshots, four days pending, ClickHouse 26.10, two threads): a step built the 2.1M names as a set at 0.50 to 1.26 GB, and route, stop and snapshot ran side by side. Bounded, a step peaks at 14 to 107 MB. The bound comes from the landing table's parts metadata, 0.04 s. The cost: one cycle of the chain is the six steps end to end, 0.4 to 1.5 s each on that copy | A landing table that keeps years of months |
 | **`apply-all.sh` stops each refreshable view by name, again after every file, and starts only the ones it stopped** | `SYSTEM STOP VIEW` cancels a refresh in flight, and `CREATE OR REPLACE` starts a view again (both measured on ClickHouse 26.10.2 and 27.1, 2026-12-27). `SYSTEM START VIEWS` would also start a view stopped on purpose. A cancelled refresh runs again from the start after the deploy. With the memory full every query fails until ClickHouse stops the largest, so these are retried for a minute | A file that runs a heavy refresh between creating a view and its own end |
 | **A retried first load stops an earlier `RESTORE` and starts over**, rather than waiting for it to finish | One history stage has one writer, and nothing says whether the earlier one was healthy. The cost is reading the backup again from the start | A restore cut off often enough that starting over never finishes |
 | **A deploy removes the node's units that the repository no longer has** | A unit deleted from `deploy/aws/node` would otherwise keep running on the node | — |
@@ -229,3 +231,9 @@ Measured, in a session, and reproducible by [docs/LOCAL-DB.md](LOCAL-DB.md):
   days the catch-up had loaded. `siri_feed` now offers sixty pending snapshots at a time.
   `tests/enrich-batch.sh` lands 150: without the change `siri_feed` offered all 150. Its other
   checks, that `enrich-once.sh` types all 150 with ids one apart, were run only with the change.
+- Sixty at a time still failed: after the deploy of 2026-12-27 14:30, `enrich_stop`,
+  `enrich_snapshot` and `enrich_ride_stop` ran out of memory, because the cost was the history and
+  not the batch. The steps now run in one line, and the typed-snapshot list starts at the landing
+  table. `tests/enrich-memory.sh` puts 500,000 typed snapshots behind a pending hour and runs a pass
+  under 150 MB: without the change both of its checks fail, the chain on its shape and the pass on
+  `MEMORY_LIMIT_EXCEEDED` in the snapshot step.
