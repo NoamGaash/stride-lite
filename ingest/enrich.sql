@@ -75,6 +75,14 @@ AS
 SELECT 1 AS marker, maxState(id) AS max_id
 FROM siri_vehicle_location;
 
+-- The oldest snapshot in the landing table: nothing older can be pending.
+-- min() of a partition-key column is answered from the parts' metadata,
+-- measured at 0.04 s and 199 KB, so every step can afford to ask. An empty
+-- landing table gives a bound above every name.
+CREATE OR REPLACE VIEW siri_landing_from AS
+SELECT if(count() = 0, '9999', min(siri_snapshot_id)) AS landing_from
+FROM siri_vehicle_location_raw;
+
 -- The snapshots already turned into typed rows, by their archive name.
 --
 -- A join and not `id IN (...)` inside the NOT IN that reads it: a set nested in
@@ -82,11 +90,17 @@ FROM siri_vehicle_location;
 -- holding a DelayedCreatingSets step"). ClickHouse catches it and answers
 -- anyway, but without the scalar bounds of siri_feed: measured, 15,961,150 rows
 -- read where the join form reads 80,697, for the same rows out.
+--
+-- Only from the oldest snapshot still in the landing table, since nothing
+-- older can be pending. Every step reads this as a set, and over the whole
+-- history it is 2.1 million names: measured on 2026-12-28 at 500 MB to 1.3 GB a
+-- step, which is what ran the node out of its 1.5 GiB.
 CREATE OR REPLACE VIEW siri_snapshot_done AS
 SELECT s.snapshot_id AS snapshot_id
 FROM siri_snapshot AS s
 INNER JOIN (SELECT siri_snapshot_id FROM siri_snapshot_enriched FINAL) AS e
-    ON e.siri_snapshot_id = s.id;
+    ON e.siri_snapshot_id = s.id
+WHERE s.snapshot_id >= (SELECT landing_from FROM siri_landing_from);
 
 -- The first and last of the oldest sixty pending snapshots that carry a
 -- location. Counted over the readings siri_feed keeps, so a snapshot with no
@@ -104,7 +118,8 @@ FROM (
       AND siri_snapshot_id >= (
           SELECT if(count() = 0, '9999', min(siri_snapshot_id))
           FROM siri_snapshot_seen
-          WHERE siri_snapshot_id NOT IN (SELECT snapshot_id FROM siri_snapshot_done))
+          WHERE siri_snapshot_id >= (SELECT landing_from FROM siri_landing_from)
+            AND siri_snapshot_id NOT IN (SELECT snapshot_id FROM siri_snapshot_done))
     ORDER BY siri_snapshot_id
     LIMIT 60
 );
@@ -198,7 +213,10 @@ FROM (
     FROM siri_feed
     GROUP BY siri_snapshot_id
 ) AS fresh
-WHERE snapshot_id NOT IN (SELECT snapshot_id FROM siri_snapshot);
+WHERE snapshot_id NOT IN (
+    SELECT snapshot_id FROM siri_snapshot
+    WHERE snapshot_id >= (SELECT pending_from FROM siri_feed_batch)
+      AND snapshot_id <= (SELECT pending_to FROM siri_feed_batch));
 
 -- The ride. See rule 2 above for why scheduled_start_time is an argMin and not
 -- a key column. The gtfs_* columns stay NULL: the match to the GTFS schedule is
@@ -404,9 +422,12 @@ HAVING max(recorded_at_time) < {settled_before:DateTime}
    AND siri_ride_id NOT IN done;
 
 -- The chain. DEPENDS ON is what orders it: a step refreshes only after the one
--- it reads from has finished, so a ride never looks for a route that is not
--- there yet. APPEND is load-bearing — without it a refreshable view REPLACES
--- its target's contents, which here would delete the history every minute.
+-- before it has finished, so a ride never looks for a route that is not there
+-- yet. It is one line and not a tree, so no two steps run at once: on
+-- 2026-12-27 route, stop and snapshot ran side by side and together ran the
+-- node out of its 1.5 GiB, each alone fitting. APPEND is load-bearing —
+-- without it a refreshable view REPLACES its target's contents, which here
+-- would delete the history every minute.
 --
 -- Replacing a view this chain depends on keeps the dependency: measured, after
 -- OR REPLACE of an upstream view the dependent still declares DEPENDS ON it and
@@ -416,21 +437,23 @@ CREATE OR REPLACE MATERIALIZED VIEW enrich_route
 REFRESH EVERY 1 MINUTE APPEND TO siri_route AS SELECT * FROM enrich_route_src;
 
 CREATE OR REPLACE MATERIALIZED VIEW enrich_stop
-REFRESH EVERY 1 MINUTE APPEND TO siri_stop AS SELECT * FROM enrich_stop_src;
+REFRESH EVERY 1 MINUTE DEPENDS ON enrich_route
+APPEND TO siri_stop AS SELECT * FROM enrich_stop_src;
 
 CREATE OR REPLACE MATERIALIZED VIEW enrich_snapshot
-REFRESH EVERY 1 MINUTE APPEND TO siri_snapshot AS SELECT * FROM enrich_snapshot_src;
+REFRESH EVERY 1 MINUTE DEPENDS ON enrich_stop
+APPEND TO siri_snapshot AS SELECT * FROM enrich_snapshot_src;
 
 CREATE OR REPLACE MATERIALIZED VIEW enrich_ride
-REFRESH EVERY 1 MINUTE DEPENDS ON enrich_route
+REFRESH EVERY 1 MINUTE DEPENDS ON enrich_snapshot
 APPEND TO siri_ride AS SELECT * FROM enrich_ride_src;
 
 CREATE OR REPLACE MATERIALIZED VIEW enrich_ride_stop
-REFRESH EVERY 1 MINUTE DEPENDS ON enrich_ride, enrich_stop
+REFRESH EVERY 1 MINUTE DEPENDS ON enrich_ride
 APPEND TO siri_ride_stop AS SELECT * FROM enrich_ride_stop_src;
 
 CREATE OR REPLACE MATERIALIZED VIEW enrich_vehicle_location
-REFRESH EVERY 1 MINUTE DEPENDS ON enrich_ride_stop, enrich_snapshot
+REFRESH EVERY 1 MINUTE DEPENDS ON enrich_ride_stop
 APPEND TO siri_vehicle_location AS SELECT * FROM enrich_vehicle_location_src;
 
 -- Hourly, not every minute: nothing it can act on changes faster than that,

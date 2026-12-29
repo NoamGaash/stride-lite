@@ -186,6 +186,11 @@ jobs:
           CH_CLIENT: ./clickhouse client
         run: tests/enrich-batch.sh
 
+      - name: The enrichment steps run one after another, and a pass fits in a ceiling set by the batch, not by the history
+        env:
+          CH_CLIENT: ./clickhouse client
+        run: tests/enrich-memory.sh
+
       - name: A deploy stops the refreshes while it applies, and starts again only the ones it stopped
         env:
           CH_CLIENT: ./clickhouse client
