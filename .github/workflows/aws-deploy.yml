@@ -59,19 +59,19 @@ jobs:
       # It has to agree with aws:RequestedRegion in deploy/aws/deployer-policy.json.
       AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # No access key anywhere, in this repository or in its settings. The job
       # presents the OIDC token GitHub mints for it and gets credentials that
       # expire with the run, which is why deploy/aws/github-oidc-trust.json pins the
       # repository by numeric id: a token from anywhere else does not match.
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           role-session-name: deploy-${{ github.run_id }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: 1.14.4
 
