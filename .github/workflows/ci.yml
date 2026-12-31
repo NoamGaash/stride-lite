@@ -16,7 +16,7 @@ jobs:
     # info-level notes are mostly words the code means to split.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: shellcheck
         run: git ls-files -z '*.sh' | xargs -0 shellcheck -S warning
       - name: actionlint
@@ -32,8 +32,8 @@ jobs:
       run:
         working-directory: api
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: '26'
           cache: npm
@@ -52,8 +52,8 @@ jobs:
       HURL_VERSION: 8.1.0
       HURL_SHA256: b497e7ab328100c507f1f3323ebe7cc5990d831ae4f9473b74d40b02971da4ca
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: '26'
           cache: npm
@@ -88,7 +88,7 @@ jobs:
     # run as a user whose server-side timeouts are seconds.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Start ClickHouse
         # query_log is off in the built-in config, and tests/backup.sh reads it.
         # Not --daemon: a daemon leaves the working directory and so never sees
@@ -130,7 +130,7 @@ jobs:
     # the thing most likely to rot silently as the DDL is edited.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Start ClickHouse
         run: |
           curl -s https://clickhouse.com/ | sh
@@ -334,7 +334,7 @@ jobs:
     # which would read 150 GB, stays off.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # What CI publishes on main, built here for the commit this job deploys.
       - name: The image, as pull-image.sh will look for it
         run: docker build -t "ghcr.io/${GITHUB_REPOSITORY,,}:$(git rev-parse HEAD)" .
@@ -384,10 +384,10 @@ jobs:
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.base_ref }}
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ env.HEAD_SHA }}
           path: head
@@ -436,8 +436,8 @@ jobs:
       run:
         working-directory: deploy/aws
     steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
       - run: terraform fmt -check -recursive
       - run: terraform init -backend=false
       - run: terraform validate

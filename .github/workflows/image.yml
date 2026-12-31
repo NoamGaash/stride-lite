@@ -35,7 +35,7 @@ jobs:
       PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
       HAS_K8S_KEY: ${{ secrets.HASADNA_K8S_DEPLOY_KEY != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Name
         id: name
         run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
@@ -60,9 +60,9 @@ jobs:
             || { docker logs api; exit 1; }
 
       # Both architectures: Hasadna's cluster is amd64, the AWS node is Graviton.
-      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-qemu-action@v4
         if: env.PUBLISH == 'true'
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
         if: env.PUBLISH == 'true'
       - name: Publish
         if: env.PUBLISH == 'true'
@@ -97,7 +97,7 @@ jobs:
     # arm64 build fails here and not on the node's next deploy.
     runs-on: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: docker build -t app .
       - run: |
           docker run --rm app node --version
